@@ -35,6 +35,7 @@ export const DeskMessageSender = z.discriminatedUnion("type", [
     triggerId: z.string(),
     name: z.string(),
   }),
+  z.object({ type: z.literal("reminder"), reminderId: z.string() }),
   z.object({
     type: z.literal("external"),
     integrationId: z.string(),

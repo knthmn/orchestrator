@@ -127,6 +127,7 @@ export class AgentSessionService {
     this.#registry.install(deps.agentExtensions.subagents);
     this.#registry.install(deps.agentExtensions.secrets);
     this.#registry.install(deps.agentExtensions.secretsAdminister);
+    this.#registry.install(deps.agentExtensions.reminders);
     this.#registry.install(deps.agentExtensions.triggers);
     this.#registry.install(deps.agentExtensions.triggersAdminister);
     this.#registry.install(deps.agentExtensions.modelsAdminister);

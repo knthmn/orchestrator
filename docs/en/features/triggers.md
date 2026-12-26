@@ -6,7 +6,13 @@ order: 8
 
 # Triggers
 
-Triggers wake agents with a message on their desk. Manage them under Triggers (`/triggers`). Search by name, purpose, target or owner agent; filter by whom a trigger belongs to (people or agents) and by state. The table sorts by next run by default and shows the last error for failing triggers. A trigger is a `schedule` or a [`webhook`](webhooks.md).
+Triggers are named, established workflows that wake agents with a message on their desk, such as a daily cleanup or a planned one-off run. For a temporary one-off message to itself, an agent sets a [reminder](reminders.md) instead.
+
+The Triggers page (`/triggers`) lists the scheduled triggers: how often each runs, whom it wakes, its next run, its last run and the result. It shows active and failing triggers first; change the State filter to see paused and done ones. When a trigger wakes several agents, the list names the first and counts the others. The trigger's own page shows all of them and the error of a failed run. The menu of a row pauses, resumes or deletes the trigger.
+
+Result is Delivered, No messages, Skipped or Failed. Delivered means that the message reached the desk, not that the agent finished the work.
+
+A trigger is a `schedule` or a [`webhook`](webhooks.md). Webhooks that belong to no connection are listed under Settings > Integrations. An agent's page shows the triggers that wake it in the Schedule tab.
 
 A trigger's page shows its settings, handler and history. **Edit** opens the form on its own page. Triggers that belong to an agent have no form.
 

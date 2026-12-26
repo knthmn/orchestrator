@@ -92,6 +92,7 @@ describe("TriggerService", () => {
   function scheduler(triggers: TriggerService) {
     return new TriggerScheduler({
       triggers,
+      reminders: getContainer().cradle.reminders,
       webhooks: { recover: () => Promise.resolve() } as never,
       ciDelivery: {
         tick: () => Promise.resolve(),
@@ -950,6 +951,23 @@ describe("TriggerService", () => {
       expect(
         (await triggers.get(created.id))._unsafeUnwrap().nextRunAt,
       ).toEqual(at("2026-01-02T09:00:00Z"));
+    });
+
+    it("keeps targets with the same name in a fixed order", async () => {
+      const agents = [];
+      for (let index = 0; index < 6; index += 1)
+        agents.push(
+          await newAgent(
+            "Manager",
+            false,
+            (await newScope(`Scope ${index}`)).id,
+          ),
+        );
+      const ids = agents.map((agent) => agent.id).toSorted();
+      const created = (
+        await service().create(input({ targetIds: ids.toReversed() }), user)
+      )._unsafeUnwrap();
+      expect(created.targets.map((agent) => agent.id)).toEqual(ids);
     });
 
     it("drops messages to archived targets and does not fire paused triggers", async () => {

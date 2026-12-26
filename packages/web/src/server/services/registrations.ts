@@ -30,6 +30,7 @@ import { ModelQuotaService } from "@/server/services/ModelQuotaService";
 import { MonitoringService } from "@/server/services/MonitoringService";
 import { OAuthService } from "@/server/services/OAuthService";
 import { OrganizationService } from "@/server/services/OrganizationService";
+import { ReminderService } from "@/server/services/ReminderService";
 import { ScopeService } from "@/server/services/ScopeService";
 import { SecretService } from "@/server/services/SecretService";
 import { SkillService } from "@/server/services/SkillService";
@@ -69,6 +70,7 @@ export const serviceRegistrations: NameAndRegistrationPair<Cradle> = {
   agents: asClass(AgentService).singleton(),
   agentExtensions: asFunction(createAgentExtensions).singleton(),
   secrets: asClass(SecretService).singleton(),
+  reminders: asClass(ReminderService).singleton(),
   triggers: asClass(TriggerService).singleton(),
   triggerScheduler: asClass(TriggerScheduler).singleton(),
   skills: asClass(SkillService).singleton(),

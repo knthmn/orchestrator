@@ -253,7 +253,9 @@ export function TriggerDetails({
             void queryClient.invalidateQueries({
               queryKey: orpc.triggers.key(),
             });
-            void navigate({ to: "/triggers" });
+            void navigate({
+              to: isWebhook ? "/settings/integrations" : "/triggers",
+            });
           }}
         />
       ) : null}

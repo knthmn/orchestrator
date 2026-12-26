@@ -1,19 +1,13 @@
 import { Trans, useLingui } from "@lingui/react/macro";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { cn } from "cn";
-import { EllipsisIcon, PlusIcon } from "lucide-react";
+import { PlusIcon } from "lucide-react";
 import { useRef, useState } from "react";
+import { toast } from "sonner";
 import * as z from "zod";
 
-import { AgentAvatarById } from "@/components/agent/AgentAvatar";
-import { AgentNameById, useAgentLabels } from "@/components/agent/AgentName";
-import {
-  DataTable,
-  PrimaryCell,
-  TableFooter,
-  type DataColumn,
-} from "@/components/page/DataTable";
+import { useAgentLabels } from "@/components/agent/AgentName";
+import { TableFooter } from "@/components/page/DataTable";
 import {
   clampPage,
   listSearchSchema,
@@ -29,52 +23,41 @@ import {
 } from "@/components/page/ListStates";
 import { ListSearch, ListToolbar } from "@/components/page/ListToolbar";
 import { Page, PageHeader } from "@/components/page/Page";
-import { RelatedRecordsSummary } from "@/components/page/RelatedRecordsSummary";
 import { useStableOrder } from "@/components/page/useStableOrder";
 import { Button, buttonVariants } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import { RelativeTime } from "@/components/ui/relative-time";
 import { MultiSelect } from "@/components/ui/searchable-select";
 import type { TriggerDto } from "@/definitions/trigger.defn";
-import { useRunStatusLabel } from "@/hooks/useRunStatusLabel";
 import { orpc } from "@/lib/orpc";
-import { browserTimeZone, describeSchedule } from "@/lib/triggerSchedule";
 
 import { DeleteTriggerDialog } from "./-trigger/DeleteTriggerDialog";
 import { REFRESH_MS } from "./-trigger/refresh";
 import {
-  CopyAddress,
-  TriggerState,
-  TriggerToggle,
-} from "./-trigger/TriggerControls";
+  sortTriggers,
+  TRIGGER_SORT_KEYS,
+  TRIGGER_STATES,
+  type TriggerStateName,
+  triggerState,
+} from "./-trigger/triggerOrder";
+import { TriggersTable } from "./-trigger/TriggersTable";
 
-const SORT_KEYS = ["next", "name", "last"] as const;
-const STATES = ["active", "paused", "failing", "done"] as const;
-const OWNERS = ["people", "agents"] as const;
-type SortKey = (typeof SORT_KEYS)[number];
+const DEFAULT_STATES: TriggerStateName[] = ["active", "failing"];
 const PAGE_SIZE = 20;
 const rowId = (trigger: TriggerDto) => trigger.id;
 
 export const Route = createFileRoute("/_authenticated/triggers/")({
   component: TriggersPage,
-  validateSearch: listSearchSchema(SORT_KEYS).extend({
-    owner: z.array(z.enum(OWNERS)).optional().catch(undefined),
-    state: z.array(z.enum(STATES)).optional().catch(undefined),
+  validateSearch: listSearchSchema(TRIGGER_SORT_KEYS).extend({
+    state: z.array(z.enum(TRIGGER_STATES)).optional().catch(undefined),
   }),
 });
 
 function TriggersPage() {
-  const { t, i18n } = useLingui();
+  const { t } = useLingui();
+  const queryClient = useQueryClient();
   const list = useQuery({
     ...orpc.triggers.list.queryOptions(),
     refetchInterval: REFRESH_MS,
   });
-  const scopes = useQuery(orpc.scopes.list.queryOptions());
   const { label } = useAgentLabels();
   const [deleting, setDeleting] = useState<TriggerDto>();
   const [notice, setNotice] = useState("");
@@ -82,43 +65,25 @@ function TriggersPage() {
   const tableRef = useRef<HTMLTableElement>(null);
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
-  const all = list.data?.triggers ?? [];
-  const statusLabel = useRunStatusLabel();
-  const labels = {
+  const stateLabels = {
     active: t`Active`,
-    paused: t`Paused`,
     failing: t`Failing`,
+    paused: t`Paused`,
     done: t`Done`,
   };
-  const stateOf = (trigger: TriggerDto) =>
-    trigger.failing
-      ? "failing"
-      : trigger.paused
-        ? "paused"
-        : trigger.done
-          ? "done"
-          : "active";
-  const filtered = all.filter((trigger) => {
-    if (
-      (search.owner?.length ?? 0) > 0 &&
-      !search.owner?.includes(trigger.owner === null ? "people" : "agents")
-    )
-      return false;
-    if (
-      (search.state?.length ?? 0) > 0 &&
-      !search.state?.includes(stateOf(trigger))
-    )
-      return false;
-    const haystack = [
-      trigger.name,
-      trigger.webhook?.purpose ?? "",
-      ...trigger.targets.map((target) => label(target.agentId)),
-      trigger.owner === null ? "" : label(trigger.owner.agentId),
-    ]
-      .join(" ")
-      .toLocaleLowerCase();
-    return haystack.includes((search.q ?? "").trim().toLocaleLowerCase());
-  });
+  const states = search.state ?? DEFAULT_STATES;
+  const all = (list.data?.triggers ?? []).filter(
+    (trigger) => trigger.kind === "schedule",
+  );
+  const needle = (search.q ?? "").trim().toLocaleLowerCase();
+  const filtered = all.filter(
+    (trigger) =>
+      (states.length === 0 || states.includes(triggerState(trigger))) &&
+      [trigger.name, ...trigger.targets.map((target) => label(target.agentId))]
+        .join(" ")
+        .toLocaleLowerCase()
+        .includes(needle),
+  );
   const sort = readListSort(search) ?? {
     key: "next" as const,
     direction: "asc" as const,
@@ -127,220 +92,62 @@ function TriggersPage() {
     rows: filtered,
     getId: rowId,
     orderKey: JSON.stringify(search),
-    sort: (rows) =>
-      rows.toSorted((a, b) => {
-        let result: number;
-        if (sort.key === "name") result = a.name.localeCompare(b.name);
-        else {
-          const av =
-            sort.key === "next" ? (a.paused ? null : a.nextRunAt) : a.lastRunAt;
-          const bv =
-            sort.key === "next" ? (b.paused ? null : b.nextRunAt) : b.lastRunAt;
-          if (av === null || bv === null)
-            return av === bv
-              ? a.name.localeCompare(b.name)
-              : av === null
-                ? 1
-                : -1;
-          result = av.getTime() - bv.getTime();
-        }
-        return (
-          (sort.direction === "asc" ? result : -result) ||
-          a.name.localeCompare(b.name)
-        );
-      }),
+    sort: (rows) => sortTriggers(rows, sort),
   });
   const page = clampPage(search.page, filtered.length, PAGE_SIZE);
-  const columns: DataColumn<TriggerDto, SortKey>[] = [
-    {
-      id: "name",
-      header: t`Name`,
-      sortKey: "name",
-      keepOnMobile: true,
-      cell: (trigger) => (
-        <div className="space-y-1">
-          <PrimaryCell
-            name={trigger.name}
-            link={{
-              to:
-                trigger.kind === "webhook"
-                  ? "/settings/integrations/webhooks/$triggerId"
-                  : "/triggers/$triggerId",
-              params: { triggerId: trigger.id },
-            }}
-            secondary={
-              trigger.kind === "webhook"
-                ? trigger.webhook?.purpose || t`Webhook`
-                : trigger.schedule === null
-                  ? t`Webhook`
-                  : describeSchedule(trigger.schedule, {
-                      locale: i18n.locale,
-                      timeZone: browserTimeZone(),
-                    })
-            }
-          />
-          {trigger.webhook === null ? null : (
-            <CopyAddress url={trigger.webhook.url} />
-          )}
-        </div>
-      ),
-    },
-    {
-      id: "owner",
-      visibleFrom: "xl",
-      className: "w-32",
-      header: t`Belongs to`,
-      cell: (trigger) =>
-        trigger.owner === null ? (
-          <span className="text-muted-foreground">
-            <Trans>People</Trans>
-          </span>
-        ) : (
-          <Link
-            to="/agents/$agentId"
-            params={{ agentId: trigger.owner.agentId }}
-            aria-label={label(trigger.owner.agentId)}
-            className="flex min-w-0 items-center gap-2 underline-offset-4 hover:underline"
-          >
-            <AgentAvatarById agentId={trigger.owner.agentId} />
-            <AgentNameById agentId={trigger.owner.agentId} stacked />
-          </Link>
-        ),
-    },
-    {
-      id: "targets",
-      visibleFrom: "xl",
-      className: "w-32",
-      header: t`Wakes`,
-      cell: (trigger) => (
-        <RelatedRecordsSummary
-          title={t`Agents woken by this trigger`}
-          maxVisible={1}
-          items={trigger.targets.map((target) => ({
-            id: target.agentId,
-            label: label(target.agentId),
-            content: <AgentNameById agentId={target.agentId} stacked />,
-            link: {
-              to: "/agents/$agentId",
-              params: { agentId: target.agentId },
-            },
-          }))}
-        />
-      ),
-    },
-    {
-      id: "next",
-      visibleFrom: "lg",
-      className: "w-28",
-      header: t`Next run`,
-      sortKey: "next",
-      cell: (trigger) =>
-        trigger.nextRunAt === null || trigger.paused || trigger.done ? (
-          <span className="text-muted-foreground">
-            {trigger.kind === "webhook" ? t`On request` : t`Not scheduled`}
-          </span>
-        ) : (
-          <RelativeTime date={trigger.nextRunAt} />
-        ),
-    },
-    {
-      id: "last",
-      visibleFrom: "lg",
-      className: "w-28",
-      header: t`Last run`,
-      sortKey: "last",
-      cell: (trigger) => (
-        <div className="space-y-1">
-          {trigger.lastRunAt === null ? (
-            <span className="text-muted-foreground">
-              <Trans>Never</Trans>
-            </span>
-          ) : (
-            <>
-              <RelativeTime date={trigger.lastRunAt} />
-              <p className="text-xs text-muted-foreground">
-                {statusLabel(trigger.lastRunStatus)}
-              </p>
-            </>
-          )}
-        </div>
-      ),
-    },
-    {
-      id: "state",
-      className: "w-48",
-      header: t`State`,
-      keepOnMobile: true,
-      cell: (trigger) => (
-        <div className="max-w-60 space-y-1">
-          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-            <TriggerState trigger={trigger} />
-            <TriggerToggle trigger={trigger} />
-          </div>
-          {trigger.failing && trigger.lastRunError !== null ? (
-            <p className="line-clamp-2 text-xs break-words text-failed">
-              {trigger.lastRunError}
-            </p>
-          ) : null}
-        </div>
-      ),
-    },
-    {
-      id: "actions",
-      visibleFrom: "lg",
-      className: "w-12",
-      header: (
-        <span className="sr-only">
-          <Trans>Actions</Trans>
-        </span>
-      ),
-      cell: (trigger) => (
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            render={
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label={t`Trigger actions`}
-              />
-            }
-          >
-            <EllipsisIcon aria-hidden />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem
-              variant="destructive"
-              onClick={() => {
-                setDeleting(trigger);
-              }}
-            >
-              <Trans>Delete trigger</Trans>
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      ),
-    },
-  ];
-  const create = (
-    <>
-      <Link
-        to="/settings/integrations/webhooks/new"
-        className={cn(buttonVariants({ variant: "outline" }))}
-      >
-        <Trans>New webhook</Trans>
-      </Link>
-      <Link ref={newLinkRef} to="/triggers/new" className={buttonVariants()}>
-        <PlusIcon aria-hidden />
-        <Trans>New trigger</Trans>
-      </Link>
-    </>
+
+  const focusList = () => {
+    requestAnimationFrame(() => {
+      if (document.activeElement === document.body)
+        (tableRef.current ?? newLinkRef.current)?.focus();
+    });
+  };
+  const refresh = () =>
+    queryClient.invalidateQueries({ queryKey: orpc.triggers.key() });
+  const pause = useMutation(
+    orpc.triggers.pause.mutationOptions({
+      onSuccess: ({ name }) => {
+        toast.success(t`Paused ${name}.`);
+      },
+      onSettled: refresh,
+    }),
   );
+  const resume = useMutation(
+    orpc.triggers.resume.mutationOptions({
+      onSuccess: ({ name }) => {
+        toast.success(t`Resumed ${name}.`);
+      },
+      onSettled: refresh,
+    }),
+  );
+  const toggle = (trigger: TriggerDto, action: "pause" | "resume") => {
+    pause.reset();
+    resume.reset();
+    (action === "pause" ? pause : resume).mutate(
+      { triggerId: trigger.id },
+      { onSettled: focusList },
+    );
+  };
+  const failed = [pause, resume].find((mutation) => mutation.isError);
+  const failedTrigger = all.find(
+    (trigger) => trigger.id === failed?.variables?.triggerId,
+  );
+  const failedName = failedTrigger?.name;
+
   return (
     <Page className="max-w-7xl">
       <PageHeader
         title={<Trans>Triggers</Trans>}
-        count={all.length}
-        actions={create}
+        actions={
+          <Link
+            ref={newLinkRef}
+            to="/triggers/new"
+            className={buttonVariants()}
+          >
+            <PlusIcon aria-hidden />
+            <Trans>New trigger</Trans>
+          </Link>
+        }
       />
       <p role="status" className="sr-only">
         {notice}
@@ -358,92 +165,74 @@ function TriggersPage() {
         />
         <MultiSelect
           search={false}
-          label={t`Belongs to`}
-          options={[
-            { value: "people" as const, label: t`People` },
-            { value: "agents" as const, label: t`Agents` },
-          ]}
-          value={search.owner ?? []}
-          onValueChange={(owner) => {
-            void navigate({
-              search: {
-                ...search,
-                owner: owner.length === 0 ? undefined : owner,
-                page: undefined,
-              },
-            });
-          }}
-        />
-        <MultiSelect
-          search={false}
           label={t`State`}
-          options={STATES.map((value) => ({ value, label: labels[value] }))}
-          value={search.state ?? []}
+          options={TRIGGER_STATES.map((value) => ({
+            value,
+            label: stateLabels[value],
+          }))}
+          value={states}
           onValueChange={(state) => {
-            void navigate({
-              search: {
-                ...search,
-                state: state.length === 0 ? undefined : state,
-                page: undefined,
-              },
-            });
+            void navigate({ search: { ...search, state, page: undefined } });
           }}
         />
       </ListToolbar>
-      {(list.isError || scopes.isError) &&
-      list.data !== undefined &&
-      scopes.data !== undefined ? (
+      {failedTrigger === undefined || failedTrigger.done ? null : (
+        <InlineError
+          message={
+            failed === pause
+              ? t`${failedName} could not be paused.`
+              : t`${failedName} could not be resumed.`
+          }
+          onRetry={() => {
+            toggle(failedTrigger, failed === pause ? "pause" : "resume");
+          }}
+        />
+      )}
+      {list.isError && list.data !== undefined ? (
         <InlineError
           message={t`The triggers could not be refreshed.`}
           onRetry={() => {
             void list.refetch();
-            void scopes.refetch();
           }}
-          isRetrying={list.isFetching || scopes.isFetching}
+          isRetrying={list.isFetching}
         />
       ) : null}
-      {(list.isError && list.data === undefined) ||
-      (scopes.isError && scopes.data === undefined) ? (
-        <ErrorState
-          message={t`The triggers could not be loaded.`}
-          onRetry={() => {
-            void list.refetch();
-            void scopes.refetch();
-          }}
-          isRetrying={list.isFetching || scopes.isFetching}
-        />
-      ) : list.isPending || scopes.isPending ? (
-        <SkeletonRows variant="table" label={t`Loading triggers`} />
+      {list.data === undefined ? (
+        list.isError ? (
+          <ErrorState
+            message={t`The triggers could not be loaded.`}
+            onRetry={() => {
+              void list.refetch();
+            }}
+            isRetrying={list.isFetching}
+          />
+        ) : (
+          <SkeletonRows variant="prose" label={t`Loading triggers`} />
+        )
+      ) : all.length === 0 ? (
+        <EmptyState title={t`No triggers yet.`} />
       ) : filtered.length === 0 ? (
         <EmptyState
-          title={
-            all.length === 0 ? t`No triggers yet` : t`No matching triggers`
-          }
-          description={
-            all.length === 0
-              ? t`Create a schedule or webhook to wake agents.`
-              : t`Change the search or filters to find a trigger.`
-          }
+          title={t`No matching triggers.`}
+          description={t`Change the search or the State filter to find a trigger.`}
           action={
-            all.length > 0 ? (
-              <Button
-                variant="outline"
-                onClick={() => {
-                  void navigate({ search: {} });
-                }}
-              >
-                <Trans>Clear filters</Trans>
-              </Button>
-            ) : undefined
+            <Button
+              variant="outline"
+              onClick={() => {
+                void navigate({ search: { state: [] } });
+              }}
+            >
+              <Trans>Show all triggers</Trans>
+            </Button>
           }
         />
       ) : (
         <>
-          <DataTable
-            caption={t`Triggers`}
-            columns={columns}
-            rows={ordered.rows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)}
-            getRowId={rowId}
+          <TriggersTable
+            triggers={ordered.rows.slice(
+              (page - 1) * PAGE_SIZE,
+              page * PAGE_SIZE,
+            )}
             sort={sort}
             onSort={(key) => {
               void navigate({
@@ -454,7 +243,9 @@ function TriggersPage() {
                 },
               });
             }}
-            focusRef={tableRef}
+            onToggle={toggle}
+            onDelete={setDeleting}
+            tableRef={tableRef}
           />
           <TableFooter
             page={page}
@@ -463,8 +254,8 @@ function TriggersPage() {
             stale={ordered.stale}
             onResort={ordered.resort}
             tableRef={tableRef}
-            onPage={(page) => {
-              void navigate({ search: { ...search, page } });
+            onPage={(next) => {
+              void navigate({ search: { ...search, page: next } });
             }}
           />
         </>

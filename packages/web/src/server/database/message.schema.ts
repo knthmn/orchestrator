@@ -1,6 +1,5 @@
 import {
   bigint,
-  customType,
   index,
   jsonb,
   snakeCase,
@@ -12,12 +11,7 @@ import {
 import type { DeskMessageSender } from "@/definitions/desk.defn";
 
 import { agentTable } from "./agent.schema";
-
-const utf8 = customType<{ data: string; driverData: Buffer }>({
-  dataType: () => "bytea",
-  toDriver: (value) => Buffer.from(value, "utf8"),
-  fromDriver: (value) => value.toString("utf8"),
-});
+import { utf8 } from "./utf8";
 
 export const deskMessageTable = snakeCase.table(
   "desk_message",

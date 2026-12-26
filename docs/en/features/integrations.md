@@ -10,7 +10,7 @@ An integration connects the app to an outside service, such as [Notion](notion.m
 
 ## Settings
 
-Settings > Integrations (`/settings/integrations`) has two tabs. **Connections** manages connections, their credentials, access, event agents, webhooks and routing. **OAuth apps** (`/settings/integrations/oauth-apps`) holds the [apps for account sign-in](oauth.md#oauth-apps). Use [Secrets](secrets.md) for values agents or triggers need independently of a connection.
+Settings > Integrations (`/settings/integrations`) has two tabs. **Connections** manages connections, their credentials, access, event agents, webhooks and routing, and lists the [custom webhooks](webhooks.md). **OAuth apps** (`/settings/integrations/oauth-apps`) holds the [apps for account sign-in](oauth.md#oauth-apps). Use [Secrets](secrets.md) for values agents or triggers need independently of a connection.
 
 - Use **New connection** to choose the provider and name the connection. Enter the provider credentials on the connection, not under Secrets. Stored credentials are encrypted. Editing a connection does not reveal its saved credential. A new connection is granted to nobody.
 - Search the list by name, mode, event agent or the scopes and agents it is granted to, and filter it by **Granted to**. The Access column shows who can use each connection.

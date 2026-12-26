@@ -28,6 +28,7 @@ import type { ModelQuotaService } from "@/server/services/ModelQuotaService";
 import type { MonitoringService } from "@/server/services/MonitoringService";
 import type { OAuthService } from "@/server/services/OAuthService";
 import type { OrganizationService } from "@/server/services/OrganizationService";
+import type { ReminderService } from "@/server/services/ReminderService";
 import type { ScopeService } from "@/server/services/ScopeService";
 import type { SecretService } from "@/server/services/SecretService";
 import type { SkillService } from "@/server/services/SkillService";
@@ -73,6 +74,7 @@ export type Cradle = {
   agentExtensions: AgentExtensions;
   skills: SkillService;
   runner: Runner;
+  reminders: ReminderService;
   triggers: TriggerService;
   triggerScheduler: TriggerScheduler;
   webhooks: WebhookService;

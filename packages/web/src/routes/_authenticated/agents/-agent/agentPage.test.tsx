@@ -13,10 +13,12 @@ import {
 } from "@/components/testUtils";
 import type { AgentDto, AgentListDto } from "@/definitions/agent.defn";
 import type { AttentionDto } from "@/definitions/attention.defn";
+import type { ReminderListDto } from "@/definitions/reminder.defn";
 import type {
   SubagentListDto,
   SubagentUsageDto,
 } from "@/definitions/subagent.defn";
+import type { TriggerListDto } from "@/definitions/trigger.defn";
 import { POOL_IDS, TEST_POOLS } from "@/testModelPools";
 
 const fake = vi.hoisted(() => ({
@@ -53,6 +55,17 @@ const fake = vi.hoisted(() => ({
             },
           ],
         }),
+      ),
+    },
+    reminders: {
+      list: vi.fn<() => Promise<ReminderListDto>>(() =>
+        Promise.resolve({ reminders: [] }),
+      ),
+      cancel: vi.fn(),
+    },
+    triggers: {
+      list: vi.fn<() => Promise<TriggerListDto>>(() =>
+        Promise.resolve({ triggers: [] }),
       ),
     },
     desks: {
@@ -420,7 +433,7 @@ describe("AgentPage", () => {
     fake.client.desks.subagents.mockResolvedValue(subagents);
     const view = renderWithClient(<AgentPage agent={agent} />);
     const panel = await screen.findByRole("complementary", {
-      name: "Subagents and details",
+      name: "Agent details",
     });
     await user.click(within(panel).getByRole("tab", { name: /^Subagents/ }));
     await within(panel).findByRole("link", { name: /^reviewer/ });
@@ -482,7 +495,7 @@ describe("AgentPage", () => {
     );
     expect(within(header).queryByText(/Machine|GiB|Medium/)).toBeNull();
     const panel = screen.getByRole("complementary", {
-      name: "Subagents and details",
+      name: "Agent details",
     });
     expect(
       within(panel).getByRole("tab", { name: "Details", selected: true }),
@@ -585,7 +598,7 @@ describe("AgentPage", () => {
     );
     const user = userEvent.setup();
     const panel = await screen.findByRole("complementary", {
-      name: "Subagents and details",
+      name: "Agent details",
     });
     const checkFacts = async (container: HTMLElement) => {
       expect(
@@ -597,7 +610,7 @@ describe("AgentPage", () => {
     await checkFacts(panel);
     await user.click(screen.getByRole("button", { name: "Subagents: 0" }));
     const sheet = await screen.findByRole("dialog", {
-      name: "Subagents and details",
+      name: agent.name,
     });
     await checkFacts(sheet);
   });
@@ -642,7 +655,7 @@ describe("AgentPage", () => {
     const view = renderWithClient(<AgentPage agent={agent} />);
     try {
       await screen.findByRole("complementary", {
-        name: "Subagents and details",
+        name: "Agent details",
       });
       await screen.findByText("0 tokens in total, 0 by subagents");
       const tick = async () => {
@@ -712,7 +725,7 @@ describe("AgentPage", () => {
     fake.client.desks.subagentUsage.mockResolvedValue(usage);
     const view = renderWithClient(<AgentPage agent={agent} />);
     const panel = await screen.findByRole("complementary", {
-      name: "Subagents and details",
+      name: "Agent details",
     });
     const checkUsage = async (container: HTMLElement) => {
       expect(
@@ -738,9 +751,7 @@ describe("AgentPage", () => {
       expect(within(panel).queryByRole("alert")).toBeNull();
     });
     await user.click(screen.getByRole("button", { name: "Subagents: 1" }));
-    await checkUsage(
-      await screen.findByRole("dialog", { name: "Subagents and details" }),
-    );
+    await checkUsage(await screen.findByRole("dialog", { name: agent.name }));
   });
 
   it("archives an agent after confirmation", async () => {
@@ -910,7 +921,7 @@ describe("AgentPage", () => {
       screen.getByRole("button", { name: "Subagents: 1, 1 working" }),
     ).toBeVisible();
     const panel = screen.getByRole("complementary", {
-      name: "Subagents and details",
+      name: "Agent details",
     });
     expect(
       within(panel).getByRole("link", { name: /^reviewer/ }),
@@ -948,7 +959,7 @@ describe("AgentPage", () => {
     renderWithClient(<AgentPage agent={agent} />);
 
     const panel = await screen.findByRole("complementary", {
-      name: "Subagents and details",
+      name: "Agent details",
     });
     await user.click(within(panel).getByRole("tab", { name: /^Subagents/ }));
     expect(await within(panel).findByRole("alert")).toHaveTextContent(
@@ -959,7 +970,7 @@ describe("AgentPage", () => {
 
     await vi.waitFor(() => {
       expect(
-        screen.getByRole("complementary", { name: "Subagents and details" }),
+        screen.getByRole("complementary", { name: "Agent details" }),
       ).toHaveTextContent("No subagents yet");
     });
   });
@@ -972,7 +983,7 @@ describe("AgentPage", () => {
     ).toBeVisible();
     expect(screen.getByRole("button", { name: "Subagents: 0" })).toBeVisible();
     expect(
-      screen.getByRole("complementary", { name: "Subagents and details" }),
+      screen.getByRole("complementary", { name: "Agent details" }),
     ).toHaveTextContent("No subagents yet");
   });
 

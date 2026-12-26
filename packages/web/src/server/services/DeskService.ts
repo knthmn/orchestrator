@@ -483,6 +483,7 @@ export class DeskService {
       subagents,
       secrets,
       secretsAdminister,
+      reminders,
       triggers,
       triggersAdminister,
       modelsAdminister,
@@ -509,6 +510,7 @@ export class DeskService {
               secrets,
               connections,
               subagents,
+              reminders,
               triggers,
             ]
           : [
@@ -519,6 +521,7 @@ export class DeskService {
               secrets,
               connections,
               subagents,
+              reminders,
               triggers,
             ]),
         ...(administers(agent)

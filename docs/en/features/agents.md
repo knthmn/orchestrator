@@ -58,7 +58,7 @@ The app opens on Agents. The table refreshes every 5 seconds and shows 25 agents
 ## Chat
 
 - **Header:** avatar and name, then one line with the state and last run, the linked scope, the Manager or Administrator marker and the role. The actions menu holds the transcript view, edit, reset, archive and revive.
-- **Details:** the side panel opens on Details: the machine state with one-hour CPU and memory spark lines and a link to Monitoring, the model pool and model, token usage, then kind, tags, creator and the copyable address. Subagents is the second tab. On narrow screens the panel opens as a sheet.
+- **Details:** the side panel opens on Details: the machine state with one-hour CPU and memory spark lines and a link to Monitoring, the model pool and model, token usage, then kind, tags, creator and the copyable address. Schedule is the second tab: the agent's pending [reminders](reminders.md) and the triggers that wake it. Subagents is the third. On narrow screens the panel opens as a sheet.
 - **Sender metadata:** the sender's display name and relative time stay compact. Focus or hover reveals the full name and exact time.
 - **Composer:** click its background to focus the message field. Attach, send, queue and Stop keep their own actions.
 
@@ -78,11 +78,11 @@ The app opens on Agents. The table refreshes every 5 seconds and shows 25 agents
 
 ## View levels
 
-| Level  | Shows                                                                                                  |
-| ------ | ------------------------------------------------------------------------------------------------------ |
-| People | Messages from people and replies                                                                       |
-| Team   | Adds messages from agents, triggers and integrations, subagent reports and the messages the agent sent |
-| All    | Adds narration, thinking and tool calls                                                                |
+| Level  | Shows                                                                                                             |
+| ------ | ----------------------------------------------------------------------------------------------------------------- |
+| People | Messages from people and replies                                                                                  |
+| Team   | Adds messages from agents, triggers, reminders and integrations, subagent reports and the messages the agent sent |
+| All    | Adds narration, thinking and tool calls                                                                           |
 
 - **Classification:** each entry gets its level from its own type, never from the run it belongs to, so a transcript shows the same rows however its messages arrived. Text from a step that an error or Stop cut off counts as narration.
 - **Switch:** People, Team and All sit under Transcript view in the agent's actions menu, with a pin on the default. A choice applies to that desk in that browser and survives a reload. View changes affect the display, not the session.
@@ -130,7 +130,7 @@ A message to an idle agent starts an answer at once. A message that arrives whil
 
 ## Sender stamps
 
-- Every desk message gets an id such as `m42` and a sender stamp that only the server sets: a user, an agent with an optional human it acts for, or a trigger.
+- Every desk message gets an id such as `m42` and a sender stamp that only the server sets: a user, an agent with an optional human it acts for, a trigger, or a reminder the agent set for itself.
 - The model text starts with a stamp line that names the sender and when the message was sent, in UTC to the minute, for example `[message m42 from Ann (ann@example.com), 2026-12-09 12:55 UTC]` or `[message m43 from Web Dev (#9a058e, @web), Builds the web app, 2026-12-09 13:02 UTC]`. The stamp shows the sender's address and scope slug at delivery.
 - The message text follows between `<<<m42 TAG` and `m42 TAG>>>`. `TAG` is random for each delivery.
 - A line in the text that looks like a stamp or a quote header gets a backslash before its bracket.

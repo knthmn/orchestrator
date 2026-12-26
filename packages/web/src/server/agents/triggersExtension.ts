@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 
 import type { Context } from "@earendil-works/chord/context";
 import {
@@ -73,7 +73,7 @@ type Deps = Pick<
 >;
 
 const GUIDE = `## Triggers
-Triggers wake you later with a message on your desk. Messages from a trigger start with "[message mN from trigger NAME, TIME]". You manage your own triggers with create_trigger, update_trigger, delete_trigger and test_trigger. A trigger you create is yours: it wakes only you, runs with your access and moves with you. list_triggers, list_trigger_runs and get_trigger_run also show triggers that people made to wake you; only people edit those.
+Triggers are named, established workflows that wake you with a message on your desk, such as a daily review. For a temporary one-off message to yourself, use remind_me instead. Messages from a trigger start with "[message mN from trigger NAME, TIME]". You manage your own triggers with create_trigger, update_trigger, delete_trigger and test_trigger. A trigger you create is yours: it wakes only you, runs with your access and moves with you. list_triggers, list_trigger_runs and get_trigger_run also show triggers that people made to wake you; only people edit those.
 A trigger runs on a schedule: a one-off time (at, or in_minutes) or a 5-field cron expression with a time zone (UTC by default). It sends either a fixed message, or the messages that its handler returns.
 A one-off trigger stays after it runs, with done: true, until you delete it. To run it again, give it a new time with update_trigger (at or in_minutes). Delete a done trigger you no longer need.
 You may not remember why you set a trigger, so write its message as a complete instruction.
@@ -297,9 +297,9 @@ export function createTriggersExtension(deps: Deps): {
   const createTrigger = defineTool({
     name: "create_trigger",
     description:
-      "Create a trigger that wakes you: a one-off reminder (at or in_minutes) or a recurring cron schedule, with a fixed message or a handler. You are its target. A one-off trigger stays after it runs, marked done, until you delete it; give it a new time with update_trigger to run it again.",
+      "Create a trigger, a named and established workflow that wakes you: a recurring cron schedule or a deliberate one-off run (at or in_minutes), with a fixed message or a handler. For a temporary one-off message to yourself, use remind_me instead. You are its target. A one-off trigger stays after it runs, marked done, until you delete it; give it a new time with update_trigger to run it again.",
     parameters: Type.Object({
-      name: Type.Optional(nameParameter),
+      name: nameParameter,
       ...scheduleParameters,
       ...contentParameters,
     }),
@@ -314,11 +314,6 @@ export function createTriggersExtension(deps: Deps): {
       const now = new Date(
         await api.memo("now", new Date().toISOString(), context),
       );
-      const defaultName = await api.memo(
-        "name",
-        `reminder-${randomBytes(4).toString("hex")}`,
-        context,
-      );
       const schedule = scheduleFrom(args, now);
       if (typeof schedule === "string") return failure(schedule);
       if (schedule === undefined) {
@@ -326,7 +321,7 @@ export function createTriggersExtension(deps: Deps): {
       }
       const created = await triggers().create(
         {
-          name: args.name ?? defaultName,
+          name: args.name,
           kind: "schedule",
           schedule,
           webhook: null,
@@ -340,7 +335,7 @@ export function createTriggersExtension(deps: Deps): {
         { id, now },
       );
       if (created.isErr() && created.error.type === "NAME_TAKEN") {
-        const existing = await triggers().getByName(args.name ?? defaultName);
+        const existing = await triggers().getByName(args.name);
         if (
           existing.isOk() &&
           existing.value.integrationId === null &&

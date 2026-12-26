@@ -53,6 +53,7 @@ import {
   modelPoolPickTable,
 } from "./models.schema";
 import { organizationTable } from "./organization.schema";
+import { reminderTable } from "./reminder.schema";
 import { scopeTable } from "./scope.schema";
 import { scopeEventTable } from "./scopeEvent.schema";
 import {
@@ -111,6 +112,7 @@ export const schema = {
   trigger: triggerTable,
   triggerTarget: triggerTargetTable,
   triggerRun: triggerRunTable,
+  reminder: reminderTable,
   skill: skillTable,
   skillEnablement: skillEnablementTable,
   integration: integrationTable,

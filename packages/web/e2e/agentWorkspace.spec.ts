@@ -249,9 +249,7 @@ test.describe("Agent workspace @desktop", () => {
     }
     await page.setViewportSize({ width: 768, height: 844 });
     await page.getByRole("button", { name: /^Subagents:/ }).click();
-    const subagents = page.getByRole("dialog", {
-      name: "Subagents and details",
-    });
+    const subagents = page.getByRole("dialog");
     await subagents.getByRole("tab", { name: /^Subagents/ }).click();
     await subagents.getByRole("link", { name: /^review-api/ }).click();
     await expect(
@@ -260,9 +258,7 @@ test.describe("Agent workspace @desktop", () => {
     const detailsControl = page.getByRole("button", { name: /^Subagents:/ });
     await expect(detailsControl).toBeVisible();
     await detailsControl.click();
-    const details = page.getByRole("dialog", {
-      name: "Subagents and details",
-    });
+    const details = page.getByRole("dialog");
     await details.getByRole("tab", { name: "Details" }).click();
     await expect(details.getByText("Machine", { exact: true })).toBeVisible();
     await expect(details).toHaveCSS("opacity", "1");
@@ -344,9 +340,7 @@ test.describe("Agent workspace @desktop", () => {
         path: testInfo.outputPath("constrained-long-header-768.png"),
       });
       await control.click();
-      const details = constrained.getByRole("dialog", {
-        name: "Subagents and details",
-      });
+      const details = constrained.getByRole("dialog");
       await details.getByRole("tab", { name: "Details" }).click();
       await expect(details.getByText("Machine", { exact: true })).toBeVisible();
       await expect(details.getByText("Address", { exact: true })).toBeVisible();
@@ -425,9 +419,7 @@ test.describe("Agent workspace @desktop", () => {
       ).toBe(true);
       await collapseReason.click();
       await mobile.getByRole("button", { name: /^Subagents/ }).click();
-      const details = mobile.getByRole("dialog", {
-        name: "Subagents and details",
-      });
+      const details = mobile.getByRole("dialog");
       await details.getByRole("tab", { name: "Details" }).click();
       await expect(details.getByText("Address", { exact: true })).toBeVisible();
       await expect(details).toHaveCSS("opacity", "1");

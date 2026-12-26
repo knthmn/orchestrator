@@ -81,6 +81,8 @@ export function useSenderName(): (from: DeskMessageSender) => string {
         const name = from.name;
         return t`trigger ${name}`;
       }
+      case "reminder":
+        return t`reminder`;
       case "agent": {
         const agent = names?.label(from.agentId) ?? from.name;
         const human = from.actingFor?.name;

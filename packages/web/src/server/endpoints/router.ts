@@ -13,6 +13,7 @@ import {
   authenticatedProcedure,
   commonProcedure,
 } from "@/server/endpoints/procedure";
+import { remindersRouter } from "@/server/endpoints/reminders.router";
 import { scopesRouter } from "@/server/endpoints/scopes.router";
 import { secretsRouter } from "@/server/endpoints/secrets.router";
 import { skillsRouter } from "@/server/endpoints/skills.router";
@@ -42,6 +43,7 @@ export const appRouter = {
   secrets: secretsRouter,
   triggers: triggersRouter,
   webhookProposals: webhookProposalsRouter,
+  reminders: remindersRouter,
   integrations: integrationsRouter,
   oauth: oauthRouter,
 };
