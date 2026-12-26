@@ -36,7 +36,6 @@ import type { SubagentUsageService } from "@/server/services/SubagentUsageServic
 import type { SubscriptionSignInService } from "@/server/services/SubscriptionSignInService";
 import type { TriggerScheduler } from "@/server/services/TriggerScheduler";
 import type { TriggerService } from "@/server/services/TriggerService";
-import type { WebhookProposalService } from "@/server/services/WebhookProposalService";
 import type { WebhookService } from "@/server/services/WebhookService";
 
 import type { Auth } from "./auth";
@@ -78,7 +77,6 @@ export type Cradle = {
   triggers: TriggerService;
   triggerScheduler: TriggerScheduler;
   webhooks: WebhookService;
-  webhookProposals: WebhookProposalService;
   secretCipher: CredentialCipher;
   secrets: SecretService;
   integrationKinds: IntegrationKind[];

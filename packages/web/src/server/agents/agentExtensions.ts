@@ -112,7 +112,6 @@ type Deps = Pick<
   | "skills"
   | "docs"
   | "webhooks"
-  | "webhookProposals"
   | "integrations"
   | "integrationKinds"
   | "integrationClis"

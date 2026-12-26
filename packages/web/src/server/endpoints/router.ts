@@ -18,7 +18,6 @@ import { scopesRouter } from "@/server/endpoints/scopes.router";
 import { secretsRouter } from "@/server/endpoints/secrets.router";
 import { skillsRouter } from "@/server/endpoints/skills.router";
 import { triggersRouter } from "@/server/endpoints/triggers.router";
-import { webhookProposalsRouter } from "@/server/endpoints/webhookProposals.router";
 
 export const appRouter = {
   ping: commonProcedure.handler(() => "pong"),
@@ -42,7 +41,6 @@ export const appRouter = {
   skills: skillsRouter,
   secrets: secretsRouter,
   triggers: triggersRouter,
-  webhookProposals: webhookProposalsRouter,
   reminders: remindersRouter,
   integrations: integrationsRouter,
   oauth: oauthRouter,

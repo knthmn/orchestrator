@@ -25,13 +25,6 @@ const fake = vi.hoisted(() => ({
     agents: { list: vi.fn() },
     secrets: { list: vi.fn() },
     scopes: { list: vi.fn() },
-    webhookProposals: {
-      activate: vi.fn(),
-      approve: vi.fn(),
-      reject: vi.fn(),
-      takeOver: vi.fn(),
-      test: vi.fn(),
-    },
     triggers: {
       get: vi.fn(),
       create: vi.fn(),
@@ -138,9 +131,11 @@ async function selectAgent(
 
 const HANDLER = "function handle() { return { messages: [] }; }";
 
+const TRIGGER_ID = "00000000-0000-4000-8000-000000000010";
+
 function triggerDto(overrides: Partial<TriggerDto>): TriggerDto {
   return {
-    id: "00000000-0000-4000-8000-000000000010",
+    id: TRIGGER_ID,
     owner: null,
     unusableKeys: [],
     privateSecrets: [],
@@ -497,6 +492,87 @@ describe("TriggerForm", () => {
       secretKeys: ["github"],
     });
   });
+
+  it("says who else a shared signing key affects", async () => {
+    const user = userEvent.setup();
+    const grant = (kind: "agent" | "trigger", id: string) => ({
+      id: `grant-${id}`,
+      recipient: { kind, id, name: id },
+      isWebhook: kind === "trigger",
+      agentCount: null,
+      grantedBy: null,
+      grantedAt: new Date(0),
+    });
+    const secret = {
+      id: "00000000-0000-4000-8000-000000000030",
+      key: "HOOK_KEY",
+      description: "",
+      declaredBy: { kind: "agent", id: lead.id, name: "Dev" },
+      valueSetAt: new Date(0),
+      grants: [grant("agent", lead.id), grant("trigger", TRIGGER_ID)],
+      triggerNames: ["publish", "releases"],
+      createdAt: new Date(0),
+    };
+    fake.client.secrets.list.mockResolvedValue({ secrets: [secret] });
+    renderForm({
+      kind: "webhook",
+      trigger: webhookDto({ signingState: "missing" }),
+    });
+    await user.click(await screen.findByLabelText("Use a shared secret"));
+    await user.click(screen.getByRole("combobox", { name: "Shared secret" }));
+    await user.click(await screen.findByRole("option", { name: "HOOK_KEY" }));
+    expect(screen.getByText(/Dev declared this secret/)).toHaveTextContent(
+      "Access through a scope stays. Also used by releases. Those that belong to Dev may stop receiving it.",
+    );
+    expect(screen.queryByText(/can sign requests as the service/)).toBeNull();
+  });
+
+  it.each([
+    ["a scope", "scope", "00000000-0000-4000-8000-000000000041"],
+    ["another agent", "agent", "00000000-0000-4000-8000-000000000042"],
+    ["another webhook", "trigger", "00000000-0000-4000-8000-000000000043"],
+  ] as const)(
+    "warns that %s with the shared signing key can sign requests",
+    async (_, kind, id) => {
+      const user = userEvent.setup();
+      const grant = (recipient: { kind: string; id: string }) => ({
+        id: `grant-${recipient.id}`,
+        recipient: { ...recipient, name: "Other" },
+        isWebhook: recipient.kind === "trigger",
+        agentCount: null,
+        grantedBy: null,
+        grantedAt: new Date(0),
+      });
+      fake.client.secrets.list.mockResolvedValue({
+        secrets: [
+          {
+            id: "00000000-0000-4000-8000-000000000030",
+            key: "HOOK_KEY",
+            description: "",
+            declaredBy: { kind: "agent", id: lead.id, name: "Dev" },
+            valueSetAt: new Date(0),
+            grants: [
+              grant({ kind: "agent", id: lead.id }),
+              grant({ kind: "trigger", id: TRIGGER_ID }),
+              grant({ kind, id }),
+            ],
+            triggerNames: ["publish"],
+            createdAt: new Date(0),
+          },
+        ],
+      });
+      renderForm({
+        kind: "webhook",
+        trigger: webhookDto({ signingState: "missing" }),
+      });
+      await user.click(await screen.findByLabelText("Use a shared secret"));
+      await user.click(screen.getByRole("combobox", { name: "Shared secret" }));
+      await user.click(await screen.findByRole("option", { name: "HOOK_KEY" }));
+      expect(
+        screen.getByText(/can sign requests as the service/),
+      ).toBeInTheDocument();
+    },
+  );
 
   it("opens the key field when a missing key is added", async () => {
     const user = userEvent.setup();

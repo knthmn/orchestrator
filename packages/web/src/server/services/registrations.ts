@@ -38,7 +38,6 @@ import { SubagentUsageService } from "@/server/services/SubagentUsageService";
 import { SubscriptionSignInService } from "@/server/services/SubscriptionSignInService";
 import { TriggerScheduler } from "@/server/services/TriggerScheduler";
 import { TriggerService } from "@/server/services/TriggerService";
-import { WebhookProposalService } from "@/server/services/WebhookProposalService";
 import { WebhookService } from "@/server/services/WebhookService";
 
 export const serviceRegistrations: NameAndRegistrationPair<Cradle> = {
@@ -75,7 +74,6 @@ export const serviceRegistrations: NameAndRegistrationPair<Cradle> = {
   triggerScheduler: asClass(TriggerScheduler).singleton(),
   skills: asClass(SkillService).singleton(),
   webhooks: asClass(WebhookService).singleton(),
-  webhookProposals: asClass(WebhookProposalService).singleton(),
   integrationKinds: asValue(checkKinds(builtInKinds)),
   integrations: asClass(IntegrationService).singleton(),
   ciDelivery: asClass(CiDeliveryService).singleton(),

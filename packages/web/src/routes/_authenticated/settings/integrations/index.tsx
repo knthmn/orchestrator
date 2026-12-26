@@ -33,7 +33,6 @@ import {
   IntegrationList,
 } from "../-integrations/IntegrationList";
 import { IntegrationTabs } from "../-integrations/IntegrationTabs";
-import { WebhookProposals } from "../-integrations/WebhookProposals";
 
 export const Route = createFileRoute("/_authenticated/settings/integrations/")({
   component: IntegrationsPage,
@@ -126,7 +125,6 @@ function IntegrationsPage() {
         <p role="status" className="sr-only">
           {notice}
         </p>
-        <WebhookProposals />
         <ListToolbar>
           <ListSearch
             value={search.q ?? ""}

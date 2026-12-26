@@ -19,7 +19,12 @@ const fake = vi.hoisted(() => ({
   search: {} as Search,
   navigate: vi.fn(),
   client: {
-    triggers: { list: vi.fn(), pause: vi.fn(), resume: vi.fn() },
+    triggers: {
+      list: vi.fn(),
+      pause: vi.fn(),
+      resume: vi.fn(),
+      delete: vi.fn(),
+    },
     scopes: { list: vi.fn() },
     agents: { list: vi.fn() },
   },
@@ -218,6 +223,29 @@ describe("Triggers page", () => {
     ).toBeVisible();
     expect(screen.queryByRole("menuitem", { name: "Pause" })).toBeNull();
     expect(screen.queryByRole("menuitem", { name: "Resume" })).toBeNull();
+  });
+
+  it("drops a deleted trigger from the list", async () => {
+    const user = userEvent.setup();
+    fake.client.triggers.list
+      .mockResolvedValueOnce({ triggers: [trigger({ nextRunAt: soon })] })
+      .mockResolvedValue({ triggers: [] });
+    fake.client.triggers.delete.mockResolvedValue({});
+    renderPage();
+    await user.click(
+      within(await row("check-ci")).getByRole("button", {
+        name: "Actions for check-ci",
+      }),
+    );
+    await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    await user.click(
+      await screen.findByRole("button", { name: "Delete trigger" }),
+    );
+    expect(
+      await screen.findByText("Deleted the trigger check-ci."),
+    ).toBeVisible();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(screen.queryByText("check-ci")).toBeNull();
   });
 
   it("resumes a one-off whose run failed and leaves its error to the trigger's page", async () => {

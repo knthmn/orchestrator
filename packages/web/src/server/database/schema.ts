@@ -69,7 +69,6 @@ import {
   triggerTargetTable,
 } from "./trigger.schema";
 import { webhookRequestTable, webhookTable } from "./webhook.schema";
-import { webhookProposalTable } from "./webhookProposal.schema";
 
 export const schema = {
   metricSeries: metricSeriesTable,
@@ -129,7 +128,6 @@ export const schema = {
   ciSummary: ciSummaryTable,
   webhook: webhookTable,
   webhookRequest: webhookRequestTable,
-  webhookProposal: webhookProposalTable,
 };
 
 export const relations = defineRelations(schema, () => ({}));
