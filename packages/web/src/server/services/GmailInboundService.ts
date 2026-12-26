@@ -6,6 +6,7 @@ import {
   GMAIL_READ_SCOPE,
 } from "@/definitions/google/google";
 import { INTEGRATION_EVENTS_MAX } from "@/definitions/integration.defn";
+import { GMAIL_EVENT_RETENTION_MS } from "@/definitions/integrationEvent.defn";
 import {
   GMAIL_PUSH_PUBLISHER,
   type GmailInboundDto,
@@ -13,6 +14,7 @@ import {
 import type { Cradle } from "@/server/cradle";
 import {
   gmailDeliveredTable,
+  gmailEventTable,
   gmailWatchTable,
   integrationTable,
   oauthAccountTable,
@@ -39,6 +41,8 @@ type Deps = Pick<
   Cradle,
   "database" | "integrations" | "oauth" | "desks" | "logger" | "secrets"
 >;
+
+type GmailEventValues = typeof gmailEventTable.$inferInsert;
 
 type WatchRow = typeof gmailWatchTable.$inferSelect;
 
@@ -286,6 +290,7 @@ export class GmailInboundService {
       .delete(gmailWatchTable)
       .where(eq(gmailWatchTable.integrationId, integrationId))
       .returning();
+    await this.#abandonPending(integrationId);
     if (removed?.expiresAt == null) return;
     const stopped = await this.#call(integrationId)("POST", "/stop");
     if (stopped.isErr())
@@ -360,6 +365,7 @@ export class GmailInboundService {
           : {}),
       })
       .where(eq(gmailWatchTable.integrationId, integrationId));
+    if (!keepCursor) await this.#abandonPending(integrationId);
   }
 
   async rewatch(integrationId: string): Promise<void> {
@@ -427,6 +433,14 @@ export class GmailInboundService {
         lt(
           gmailDeliveredTable.deliveredAt,
           new Date(now.getTime() - DELIVERED_TTL_MS),
+        ),
+      );
+    await this.deps.database
+      .delete(gmailEventTable)
+      .where(
+        lt(
+          gmailEventTable.receivedAt,
+          new Date(now.getTime() - GMAIL_EVENT_RETENTION_MS),
         ),
       );
   }
@@ -547,6 +561,7 @@ export class GmailInboundService {
     if (row === undefined) return;
     const call = this.#call(integrationId);
     const added: { id: string; threadId: string }[] = [];
+    const own: string[] = [];
     let cursor = state.historyId;
     let lastRecord: string | undefined;
     let pageToken: string | undefined;
@@ -580,8 +595,10 @@ export class GmailInboundService {
         for (const item of entry.messagesAdded ?? []) {
           const message = item.message;
           if (message === undefined) continue;
-          if ((message.labelIds ?? []).some((id) => SKIPPED_LABELS.has(id)))
+          if ((message.labelIds ?? []).some((id) => SKIPPED_LABELS.has(id))) {
+            own.push(message.id);
             continue;
+          }
           added.push({ id: message.id, threadId: message.threadId });
         }
       }
@@ -593,11 +610,12 @@ export class GmailInboundService {
     }
     if (pageToken !== undefined && lastRecord !== undefined)
       cursor = lastRecord;
+    await this.#recordOwn(integrationId, row.account.accountLabel, own, now);
     const fresh = await this.#undelivered(integrationId, added);
     const batch = fresh.slice(0, this.batchSize);
     const delivered = await this.#deliver(row, batch, call, now);
     const complete = delivered && fresh.length <= this.batchSize;
-    await this.deps.database
+    const [current] = await this.deps.database
       .update(gmailWatchTable)
       .set({
         ...(complete ? { historyId: cursor } : {}),
@@ -606,7 +624,10 @@ export class GmailInboundService {
           : {}),
         lastSyncAt: now,
       })
-      .where(eq(gmailWatchTable.integrationId, integrationId));
+      .where(eq(gmailWatchTable.integrationId, integrationId))
+      .returning({ historyId: gmailWatchTable.historyId });
+    if (!delivered && current?.historyId !== state.historyId)
+      await this.#abandonPending(integrationId);
     if (delivered && (!complete || pageToken !== undefined))
       this.#again.add(integrationId);
   }
@@ -653,9 +674,11 @@ export class GmailInboundService {
         lastSyncAt: now,
       })
       .where(eq(gmailWatchTable.integrationId, state.integrationId));
+    await this.#abandonPending(state.integrationId);
   }
 
-  async #recordError(integrationId: string, message: string, now: Date) {
+  async #recordError(integrationId: string, text: string, now: Date) {
+    const message = this.deps.secrets.redactor.redact(text);
     this.deps.logger.warn(
       { integrationId, error: message },
       "Gmail sync failed",
@@ -675,15 +698,33 @@ export class GmailInboundService {
     const refs = gmailRefs(row.integration.id);
     const own = row.account.accountLabel.toLowerCase();
     for (const item of batch) {
+      const record = (
+        values: Omit<GmailEventValues, "integrationId" | "messageId">,
+      ) =>
+        this.#recordEvent({
+          integrationId: row.integration.id,
+          messageId: item.id,
+          ...values,
+        });
       const fetched = await call(
         "GET",
         `/messages/${encodeURIComponent(item.id)}?format=full`,
       );
       if (fetched.isErr()) {
         if (fetched.error.type === "invalid" && fetched.error.status === 404) {
+          await record({
+            receivedAt: now,
+            outcome: "skipped",
+            reason: "unreadable",
+          });
           await this.#markDelivered(row.integration.id, item.id, now);
           continue;
         }
+        await record({
+          receivedAt: now,
+          outcome: "failed",
+          error: this.deps.secrets.redactor.redact(failureText(fetched.error)),
+        });
         await this.#recordError(
           row.integration.id,
           failureText(fetched.error),
@@ -696,11 +737,22 @@ export class GmailInboundService {
         message,
         row.account.accountLabel,
       );
+      const from = {
+        receivedAt: now,
+        senderAddress: this.#clean(sender.address),
+        senderName: this.#clean(sender.name),
+      };
       if (
         (sender.address === own && authenticated) ||
         (message.labelIds ?? []).some((id) => SKIPPED_LABELS.has(id)) ||
         sender.address === ""
       ) {
+        await record({
+          ...from,
+          ...(sender.address === ""
+            ? { outcome: "skipped", reason: "unknown sender" }
+            : { outcome: "ignored", reason: "own action" }),
+        });
         await this.#markDelivered(row.integration.id, item.id, now);
         continue;
       }
@@ -732,13 +784,24 @@ export class GmailInboundService {
             type: "external",
             integrationId: row.integration.id,
             kind: "gmail",
-            externalUser: event.externalUser,
+            externalUser: {
+              id: this.#clean(sender.address) ?? "",
+              ...(from.senderName === null
+                ? {}
+                : { displayName: from.senderName }),
+            },
             objectRef: event.objectRef,
             eventKind: GMAIL_EVENT_KIND,
             ...(routed.human === undefined ? {} : { human: routed.human }),
           },
         });
         if (sent.isErr() && sent.error.type !== "AGENT_ARCHIVED") {
+          await record({
+            ...from,
+            outcome: "pending",
+            error: "The agent could not take the message.",
+            agentId: routed.agent.id,
+          });
           await this.#recordError(
             row.integration.id,
             "A message could not be delivered to an agent.",
@@ -746,7 +809,27 @@ export class GmailInboundService {
           );
           return false;
         }
+        await record({
+          ...from,
+          ...(sent.isErr()
+            ? { outcome: "skipped", reason: "agent archived" }
+            : { outcome: "delivered" }),
+          agentId: routed.agent.id,
+        });
       } else {
+        await record({
+          ...from,
+          outcome: "skipped",
+          reason:
+            routed?.route.type === "unknown sender"
+              ? authenticated
+                ? "unknown sender"
+                : "failed sender check"
+              : routed?.route.type === "no receiver" &&
+                  routed.route.reason === "archived"
+                ? "agent archived"
+                : "no event agent",
+        });
         this.deps.logger.info(
           {
             integrationId: row.integration.id,
@@ -759,6 +842,62 @@ export class GmailInboundService {
       await this.#markDelivered(row.integration.id, item.id, now);
     }
     return true;
+  }
+
+  #clean(text: string): string | null {
+    const clean = this.deps.secrets.redactor.redact(text).slice(0, 200);
+    return clean === "" ? null : clean;
+  }
+
+  async #recordOwn(
+    integrationId: string,
+    address: string,
+    messageIds: string[],
+    now: Date,
+  ) {
+    if (messageIds.length === 0) return;
+    await this.deps.database
+      .insert(gmailEventTable)
+      .values(
+        messageIds.map((messageId) => ({
+          integrationId,
+          messageId,
+          receivedAt: now,
+          senderAddress: this.#clean(address),
+          outcome: "ignored" as const,
+          reason: "own action" as const,
+        })),
+      )
+      .onConflictDoNothing();
+  }
+
+  async #abandonPending(integrationId: string) {
+    await this.deps.database
+      .update(gmailEventTable)
+      .set({ outcome: "failed" })
+      .where(
+        and(
+          eq(gmailEventTable.integrationId, integrationId),
+          eq(gmailEventTable.outcome, "pending"),
+        ),
+      );
+  }
+
+  async #recordEvent(values: GmailEventValues) {
+    const { integrationId: _id, messageId: _message, ...changes } = values;
+    await this.deps.database
+      .insert(gmailEventTable)
+      .values(values)
+      .onConflictDoUpdate({
+        target: [gmailEventTable.integrationId, gmailEventTable.messageId],
+        set: {
+          reason: null,
+          error: null,
+          agentId: null,
+          ...changes,
+          receivedAt: sql`${gmailEventTable.receivedAt}`,
+        },
+      });
   }
 
   async #markDelivered(integrationId: string, messageId: string, now: Date) {

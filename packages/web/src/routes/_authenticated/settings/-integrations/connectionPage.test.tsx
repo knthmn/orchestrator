@@ -1,9 +1,16 @@
 import { ORPCError } from "@orpc/client";
 import { createTanstackQueryUtils } from "@orpc/tanstack-query";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  fireEvent,
+  act,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ComponentType, ReactNode } from "react";
+import { type ComponentType, type ReactNode, useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -15,11 +22,15 @@ import type {
   IntegrationConfigChangeDto,
   IntegrationDto,
 } from "@/definitions/integration.defn";
+import type {
+  IntegrationEventDto,
+  IntegrationEventsPage,
+} from "@/definitions/integrationEvent.defn";
 import type { OAuthAccountDto } from "@/definitions/oauth.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
 
 const fake = vi.hoisted(() => ({
-  search: {} as { tab?: string },
+  search: {} as Record<string, unknown>,
   navigate: vi.fn(),
   client: {
     agents: { list: vi.fn() },
@@ -32,6 +43,9 @@ const fake = vi.hoisted(() => ({
       setEventAgent: vi.fn(),
       kinds: vi.fn(),
       objects: vi.fn(),
+      events: vi.fn(),
+      latestEvent: vi.fn(),
+      event: vi.fn(),
       history: vi.fn(),
       configHistory: vi.fn<
         (input: { integrationId: string; beforeId?: string }) => Promise<{
@@ -88,6 +102,7 @@ vi.mock("@tanstack/react-router", () => ({
 
 mockElementSize();
 const { ConnectionConfiguration } = await import("./ConnectionConfiguration");
+const { ConnectionOverview } = await import("./ConnectionOverview");
 const { Route } = await import("../integrations/$integrationId");
 
 function renderWithProviders(node: ReactNode) {
@@ -160,6 +175,7 @@ const integration: IntegrationDto = {
       paused: false,
       lastRunAt: null,
       lastRunStatus: null,
+      lastEventRejected: false,
     },
   ],
   tools: [{ name: "fake_post", description: "Post a comment." }],
@@ -204,6 +220,34 @@ const account: OAuthAccountDto = {
   pushReady: false,
 };
 
+const delivered: IntegrationEventDto = {
+  id: "event-1",
+  receivedAt: new Date("2026-12-01T10:00:00Z"),
+  sender: { id: "7", handle: "ann" },
+  personEmail: "ann@example.test",
+  objectRef: "acme/web#1",
+  objectLabel: "Checkout redesign",
+  outcome: "delivered",
+  reason: null,
+  lookup: null,
+  error: null,
+  agentIds: ["agent-1"],
+  routedThrough: null,
+};
+
+function eventsPage(
+  events: IntegrationEventDto[],
+  changes: Partial<IntegrationEventsPage> = {},
+): IntegrationEventsPage {
+  return {
+    events,
+    total: events.length,
+    lastRefusal: null,
+    recordedSince: null,
+    ...changes,
+  };
+}
+
 beforeEach(() => {
   fake.search = {};
   fake.navigate.mockReset();
@@ -215,17 +259,20 @@ beforeEach(() => {
   });
   fake.client.integrations.kinds.mockResolvedValue({ kinds: [] });
   fake.client.integrations.objects.mockResolvedValue({ objects: [], total: 0 });
+  fake.client.integrations.events.mockResolvedValue(eventsPage([]));
+  fake.client.integrations.latestEvent.mockResolvedValue(null);
 });
 
 async function showPage(changes: Partial<IntegrationDto> = {}, tab?: string) {
   fake.client.integrations.list.mockResolvedValue({
     integrations: [{ ...integration, ...changes }],
   });
-  if (tab !== undefined) fake.search = { tab };
+  if (tab !== undefined) fake.search = { ...fake.search, tab };
   const Page = Route.options.component;
   if (Page === undefined) throw new Error("Missing route component");
-  renderWithProviders(<Page />);
+  const view = renderWithProviders(<Page />);
   await screen.findByRole("tab", { name: /Overview/ });
+  return view;
 }
 
 async function renderWithHistory() {
@@ -248,6 +295,7 @@ describe("connection page", () => {
       "Overview",
       "Access",
       "Routing",
+      "Events",
       "Configuration",
     ]);
     const overview = screen.getByRole("tabpanel", { name: "Overview" });
@@ -269,6 +317,9 @@ describe("connection page", () => {
       screen.getByRole("tab", { name: "Overview", selected: true }),
     ).toBeVisible();
     expect(screen.queryByText("Event agent")).toBeNull();
+    expect(screen.queryByRole("tab", { name: "Events" })).toBeNull();
+    expect(screen.queryByText("Latest event")).toBeNull();
+    expect(fake.client.integrations.latestEvent).not.toHaveBeenCalled();
   });
 
   it("keeps Routing for a Gmail connection with inbound mail off", async () => {
@@ -337,32 +388,32 @@ describe("connection page", () => {
     expect(screen.queryByRole("button", { name: "Resume events" })).toBeNull();
   });
 
-  it.each([
-    [null, "None yet"],
-    [new Date(Date.now() - 2 * 3_600_000), "ago"],
-  ] as const)(
-    "shows the last Gmail event at %s",
-    async (lastNotificationAt, text) => {
-      await showPage({
-        kind: "oauth",
-        handlers: [],
-        account: {
-          ...account,
-          inbound: {
-            enabledAt: new Date(0),
-            watching: true,
-            lastNotificationAt,
-            stale: false,
-            error: null,
-            errorAt: null,
-            gap: null,
-          },
-        },
-      });
-      const label = screen.getByText("Last event");
-      expect(label.parentElement).toHaveTextContent(text);
-    },
-  );
+  it("links a rejected last event to Events", async () => {
+    await showPage({
+      handlers: integration.handlers.map((handler) => ({
+        ...handler,
+        lastRunAt: new Date(),
+        lastRunStatus: "empty",
+        lastEventRejected: true,
+      })),
+    });
+    expect(screen.getByText("Last event rejected")).toBeVisible();
+    expect(screen.getByRole("link", { name: "See events" })).toBeVisible();
+  });
+
+  it("says when no event arrived yet", async () => {
+    await showPage();
+    expect(await screen.findByText("None yet")).toBeVisible();
+  });
+
+  it("shows the latest event with a link to all events", async () => {
+    fake.client.integrations.latestEvent.mockResolvedValue(delivered);
+    await showPage();
+    expect(
+      await screen.findByRole("table", { name: "Events" }),
+    ).toHaveTextContent("Checkout redesign");
+    expect(screen.getByRole("link", { name: "All events" })).toBeVisible();
+  });
 
   it("says why stopped inbound mail could not be retried", async () => {
     fake.client.oauth.setInbound.mockRejectedValue(
@@ -440,6 +491,288 @@ describe("connection page", () => {
       "href",
       "/settings/people",
     );
+  });
+
+  it("shows each event's captured reason and never invents one", async () => {
+    const base = { ...delivered, personEmail: null, agentIds: [] };
+    fake.client.integrations.events.mockResolvedValue(
+      eventsPage([
+        delivered,
+        {
+          ...base,
+          id: "event-2",
+          outcome: "skipped",
+          reason: "unknown sender",
+          lookup: "failed",
+          error: "Service unavailable",
+        },
+        {
+          ...base,
+          id: "event-3",
+          outcome: "skipped",
+          reason: "unknown sender",
+          lookup: "no email",
+        },
+        {
+          ...base,
+          id: "event-4",
+          sender: null,
+          objectRef: null,
+          objectLabel: null,
+          outcome: "not recorded",
+        },
+        { ...base, id: "event-5", outcome: "ignored", reason: "ci status" },
+      ]),
+    );
+    await showPage({}, "events");
+    const table = await screen.findByRole("table", { name: "Events" });
+    const [, first, second, third, fourth, fifth] =
+      within(table).getAllByRole("row");
+    if (!first || !second || !third || !fourth || !fifth)
+      throw new Error("Missing row");
+    expect(
+      within(first).getAllByRole("link", { name: /Manager/ })[0],
+    ).toHaveAttribute("href", "/agents/agent-1");
+    expect(first).toHaveTextContent("ann@example.test");
+    expect(second).toHaveTextContent(
+      "Unknown sender. The email lookup failed.",
+    );
+    expect(second).toHaveTextContent("Not linked");
+    expect(third).toHaveTextContent("Unknown sender. Fake shows no email.");
+    expect(fourth).toHaveTextContent("No reason recorded.");
+    expect(fifth).toHaveTextContent("CI status update.");
+    expect(fifth).not.toHaveTextContent("owner");
+    expect(screen.getByText(/Ignored events are hidden/)).toBeVisible();
+  });
+
+  it("keeps the event search, filter and sort in the URL", async () => {
+    fake.client.integrations.events.mockResolvedValue(eventsPage([delivered]));
+    fake.search = { outcome: ["ignored"], q: "ann" };
+    await showPage({}, "events");
+    await screen.findByRole("table", { name: "Events" });
+    expect(fake.client.integrations.events.mock.calls[0]?.[0]).toMatchObject({
+      search: "ann",
+      outcomes: ["ignored"],
+      sort: "time",
+      direction: "desc",
+    });
+    expect(screen.queryByText(/Ignored events are hidden/)).toBeNull();
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: "Sender" }));
+    expect(fake.navigate).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        search: expect.objectContaining({
+          tab: "events",
+          sort: "sender",
+          dir: "asc",
+          q: "ann",
+        }) as unknown,
+      }),
+    );
+  });
+
+  it("returns to the last page when events disappear", async () => {
+    fake.search = { page: 5 };
+    fake.client.integrations.events.mockResolvedValue(
+      eventsPage([], { total: 25 }),
+    );
+    await showPage({}, "events");
+    await waitFor(() => {
+      expect(fake.navigate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          search: expect.objectContaining({ page: 2 }) as unknown,
+        }),
+      );
+    });
+  });
+
+  it("says when and why an event was refused", async () => {
+    fake.client.integrations.events.mockResolvedValue(
+      eventsPage([], {
+        lastRefusal: { at: new Date(), reason: "rate limit" },
+      }),
+    );
+    await showPage({}, "events");
+    expect(await screen.findByText(/because of the rate limit/)).toBeVisible();
+    expect(screen.getByText("No events.")).toBeVisible();
+  });
+
+  it("keeps the row order until the user re-sorts", async () => {
+    const newer = {
+      ...delivered,
+      id: "event-2",
+      sender: { id: "8", handle: "bob" },
+      personEmail: null,
+    };
+    fake.client.integrations.events.mockResolvedValue(eventsPage([delivered]));
+    const { queryClient } = await showPage({}, "events");
+    const table = await screen.findByRole("table", { name: "Events" });
+    fake.client.integrations.events.mockResolvedValue(
+      eventsPage([newer, delivered]),
+    );
+    await act(() => queryClient.invalidateQueries());
+    await waitFor(() => {
+      expect(within(table).getAllByRole("row")[2]).toHaveTextContent("bob");
+    });
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: "Re-sort" }));
+    expect(within(table).getAllByRole("row")[1]).toHaveTextContent("bob");
+    expect(table).toHaveFocus();
+  });
+
+  it.each<[string, Partial<IntegrationDto>, boolean]>([
+    ["webhook", {}, true],
+    [
+      "Gmail",
+      {
+        kind: "oauth",
+        handlers: [],
+        account: {
+          ...account,
+          inbound: {
+            enabledAt: new Date(0),
+            watching: true,
+            lastNotificationAt: null,
+            stale: false,
+            error: null,
+            errorAt: null,
+            gap: null,
+          },
+        },
+      },
+      false,
+    ],
+  ])("offers every sort of %s events", async (_name, changes, object) => {
+    await showPage(changes, "events");
+    await userEvent
+      .setup()
+      .click(await screen.findByRole("combobox", { name: /Sort by/ }));
+    await screen.findByRole("option", { name: "Newest first" });
+    expect(
+      screen.getAllByRole("option").map((option) => option.textContent),
+    ).toEqual([
+      "Newest first",
+      "Oldest first",
+      "Sender, A to Z",
+      "Sender, Z to A",
+      ...(object ? ["Object, A to Z", "Object, Z to A"] : []),
+      "Outcome, A to Z",
+      "Outcome, Z to A",
+    ]);
+  });
+
+  it("sorts from the control for narrow screens", async () => {
+    fake.client.integrations.events.mockResolvedValue(eventsPage([delivered]));
+    await showPage({}, "events");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("combobox", { name: /Sort by/ }));
+    await user.click(
+      await screen.findByRole("option", { name: "Oldest first" }),
+    );
+    expect(fake.navigate).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        search: expect.objectContaining({
+          sort: "time",
+          dir: "asc",
+        }) as unknown,
+      }),
+    );
+  });
+
+  it("keeps an open event and warns when it could not be refreshed", async () => {
+    fake.client.integrations.events.mockResolvedValue(eventsPage([delivered]));
+    fake.client.integrations.event.mockResolvedValue({
+      ...delivered,
+      response: null,
+      log: [{ type: "console", text: "routed" }],
+    });
+    const { queryClient } = await showPage({}, "events");
+    await userEvent
+      .setup()
+      .click(await screen.findByRole("button", { name: /^Open event/ }));
+    const dialog = await screen.findByRole("dialog");
+    await within(dialog).findByText("routed");
+    fake.client.integrations.event.mockRejectedValue(new Error("down"));
+    await act(() => queryClient.invalidateQueries());
+    expect(
+      await within(dialog).findByText("The event could not be refreshed."),
+    ).toBeVisible();
+    expect(within(dialog).getByText("routed")).toBeVisible();
+  });
+
+  it("closes the open event when the connection changes", async () => {
+    fake.client.integrations.latestEvent.mockResolvedValue(delivered);
+    fake.client.integrations.event.mockResolvedValue({
+      ...delivered,
+      response: null,
+      log: [],
+    });
+    function Overview() {
+      const [id, setId] = useState("i1");
+      return (
+        <>
+          <button
+            type="button"
+            onClick={() => {
+              setId("i2");
+            }}
+          >
+            Switch
+          </button>
+          <ConnectionOverview
+            integration={{ ...integration, id }}
+            editable
+            onAction={vi.fn()}
+            onFocusLost={vi.fn()}
+          />
+        </>
+      );
+    }
+    renderWithProviders(<Overview />);
+    await userEvent
+      .setup()
+      .click(await screen.findByRole("button", { name: /^Open event/ }));
+    expect(await screen.findByRole("dialog")).toBeVisible();
+    fireEvent.click(screen.getByText("Switch"));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+  });
+
+  it("warns when the latest event could not be refreshed", async () => {
+    fake.client.integrations.latestEvent.mockResolvedValue(delivered);
+    const { queryClient } = await showPage();
+    await screen.findByRole("table", { name: "Events" });
+    fake.client.integrations.latestEvent.mockRejectedValue(new Error("down"));
+    await act(() => queryClient.invalidateQueries());
+    expect(
+      await screen.findByText("The latest event could not be refreshed."),
+    ).toBeVisible();
+    expect(screen.getByRole("table", { name: "Events" })).toBeVisible();
+  });
+
+  it("opens an event with its response and log", async () => {
+    fake.client.integrations.events.mockResolvedValue(eventsPage([delivered]));
+    fake.client.integrations.event.mockResolvedValue({
+      ...delivered,
+      response: { status: 200, headers: [], body: "ok" },
+      log: [{ type: "console", text: "routed" }],
+    });
+    await showPage({}, "events");
+    await userEvent.setup().click(
+      await screen.findByRole("button", {
+        name: "Open event from ann: Delivered",
+      }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByText("routed")).toBeVisible();
+    expect(within(dialog).getByText("200 ok")).toBeVisible();
+    expect(fake.client.integrations.event.mock.calls[0]?.[0]).toEqual({
+      integrationId: "i1",
+      eventId: "event-1",
+    });
   });
 
   it("offers deletion in the header menu", async () => {

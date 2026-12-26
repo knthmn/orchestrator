@@ -2,9 +2,13 @@ import { createHmac } from "node:crypto";
 
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import type { InboundDetails } from "@/definitions/integrationEvent.defn";
 import { parseCiRefresh } from "@/server/integrations/ci";
 import { githubKind } from "@/server/integrations/github";
-import { parseInboundResult } from "@/server/integrations/inbound";
+import {
+  parseInboundResult,
+  readInboundRecord,
+} from "@/server/integrations/inbound";
 import { checkKinds } from "@/server/integrations/kinds";
 import {
   callCiRefresh,
@@ -78,6 +82,7 @@ async function handle(
   const github = options.github ?? fakeGitHub();
   const signingSecret =
     options.signingSecret === undefined ? secret : options.signingSecret;
+  const recorded: InboundDetails = {};
   const outcome = await callHandle(
     githubKind.handlers[0]?.source ?? "",
     event,
@@ -89,11 +94,19 @@ async function handle(
       state: options.state ?? null,
     },
     "handle(event, integration)",
-    { allowedHosts: githubKind.allowedHosts, fetch: github.fetch },
+    {
+      allowedHosts: githubKind.allowedHosts,
+      fetch: github.fetch,
+      onRecord: (details) =>
+        Object.assign(
+          recorded,
+          readInboundRecord(details, (text) => text),
+        ),
+    },
     parseInboundResult,
   );
   if (outcome.type === "error") throw new Error(outcome.message);
-  return { ...outcome.value, calls: github.calls };
+  return { ...outcome.value, recorded, calls: github.calls };
 }
 
 describe("githubKind", () => {
@@ -117,6 +130,42 @@ describe("githubKind", () => {
     ).toThrow("unknown minted credential type nope");
   });
 
+  it.each([
+    ["an array", []],
+    [
+      "an issue without a number",
+      { action: "opened", repository, sender: ann, issue: { title: "x" } },
+    ],
+    ["no issue", { action: "opened", repository, sender: ann }],
+    [
+      "issue number 0",
+      {
+        action: "opened",
+        repository,
+        sender: ann,
+        issue: { number: 0, title: "x" },
+      },
+    ],
+  ])("rejects a signed body with %s", async (_name, payload) => {
+    const outcome = await handle(request("issues", payload));
+    expect(outcome).toMatchObject({ events: [], response: { status: 400 } });
+    expect(outcome.recorded).toEqual({ reason: "invalid body" });
+  });
+
+  it("rejects a review comment without its text", async () => {
+    const outcome = await handle(
+      request("pull_request_review_comment", {
+        action: "created",
+        repository,
+        sender: ann,
+        pull_request: { number: 6, title: "Fix" },
+        comment: {},
+      }),
+    );
+    expect(outcome.events).toEqual([]);
+    expect(outcome.recorded).toEqual({ reason: "invalid body" });
+  });
+
   it("refuses requests without a valid signature", async () => {
     const payload = {
       action: "opened",
@@ -135,6 +184,7 @@ describe("githubKind", () => {
       expect(outcome.events).toEqual([]);
       expect(outcome.response?.status).toBe(401);
       expect(outcome.calls).toEqual([]);
+      expect(Object.keys(outcome.recorded)).toEqual(["reason"]);
     }
   });
 
@@ -142,6 +192,7 @@ describe("githubKind", () => {
     const ping = await handle(request("ping", { zen: "hi" }));
     expect(ping.events).toEqual([]);
     expect(ping.response?.status).toBe(200);
+    expect(ping.recorded).toEqual({ reason: "setup" });
     const push = await handle(request("push", { repository, sender: ann }));
     expect(push.events).toEqual([]);
     expect(push.response?.status).toBe(200);
@@ -154,6 +205,11 @@ describe("githubKind", () => {
       }),
     );
     expect(edited.events).toEqual([]);
+    expect(edited.recorded).toMatchObject({
+      reason: "unsupported",
+      externalUser: { id: String(ann.id), handle: ann.login },
+      objectRef: `${repository.full_name.toLowerCase()}#1`,
+    });
   });
 
   it("maps issues, comments, pull requests and reviews", async () => {
@@ -316,6 +372,10 @@ describe("githubKind", () => {
     );
     expect(own.calls).toEqual([]);
     expect(own.events).toEqual([]);
+    expect(own.recorded).toMatchObject({
+      reason: "own action",
+      objectLabel: "Broken",
+    });
 
     const notMention = await handle(
       request("issues", {
@@ -1173,6 +1233,7 @@ describe("githubKind", () => {
       expect(result.ci).toEqual([{ objectRef: "acme/widgets#6", sha }]);
       expect(result.routingKey).toBe("42");
       expect(result.calls).toEqual([]);
+      expect(result.recorded.reason).toBe("ci status");
     });
 
     it("caps the signals of one workflow run", async () => {
@@ -1207,7 +1268,9 @@ describe("githubKind", () => {
       expect((await handle(pr("reopened"))).ci).toEqual([
         { objectRef: "acme/widgets#6", sha },
       ]);
-      expect((await handle(pr("edited"))).ci).toEqual([]);
+      const edited = await handle(pr("edited"));
+      expect(edited.ci).toEqual([]);
+      expect(edited.recorded.reason).toBe("unsupported");
       const inProgress = await handle(
         request("workflow_run", {
           action: "in_progress",
@@ -1432,6 +1495,26 @@ describe("githubKind", () => {
           ),
         ).rejects.toThrow(`GitHub answered ${String(status)}`);
       }
+    });
+  });
+});
+
+describe("readInboundRecord", () => {
+  it("redacts the original text and keeps the reason", () => {
+    const value = 'top"secret';
+    expect(
+      readInboundRecord(
+        {
+          externalUser: { id: "7", displayName: "a".repeat(195) + value },
+          objectLabel: `Uses ${value}`,
+          reason: "setup",
+        },
+        (text) => text.replaceAll(value, "[secret]").replaceAll("setup", "[x]"),
+      ),
+    ).toEqual({
+      externalUser: { id: "7", displayName: `${"a".repeat(195)}[secr` },
+      objectLabel: "Uses [secret]",
+      reason: "setup",
     });
   });
 });

@@ -27,6 +27,7 @@ import { grantEventTable } from "./grant.schema";
 import {
   externalIdentityTable,
   gmailDeliveredTable,
+  gmailEventTable,
   gmailWatchTable,
   integrationConfigChangeTable,
   integrationGrantTable,
@@ -126,6 +127,7 @@ export const schema = {
   gmailDelivered: gmailDeliveredTable,
   ciWatch: ciWatchTable,
   ciSummary: ciSummaryTable,
+  gmailEvent: gmailEventTable,
   webhook: webhookTable,
   webhookRequest: webhookRequestTable,
 };

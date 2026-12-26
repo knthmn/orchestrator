@@ -6,6 +6,10 @@ import {
   INTEGRATION_EVENTS_MAX,
   INTEGRATION_FIELD_MAX_LENGTH,
 } from "@/definitions/integration.defn";
+import {
+  type InboundDetails,
+  InboundReason,
+} from "@/definitions/integrationEvent.defn";
 import { SECRET_VALUE_MAX_LENGTH } from "@/definitions/secret.defn";
 import { TRIGGER_MESSAGE_MAX_LENGTH } from "@/definitions/trigger.defn";
 import { type CiSignal, parseCiSignals } from "@/server/integrations/ci";
@@ -97,5 +101,48 @@ export function parseInboundResult(value: unknown): InboundResult {
     routingKey,
     signingSecret,
     ...parseStateAndResponse(value),
+  };
+}
+
+function clip(
+  value: unknown,
+  redact: (text: string) => string,
+): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const text = redact(value)
+    .replaceAll("\u0000", "")
+    .trim()
+    .slice(0, INTEGRATION_FIELD_MAX_LENGTH)
+    .toWellFormed()
+    .trim();
+  return text === "" ? undefined : text;
+}
+
+export function readInboundRecord(
+  value: unknown,
+  redact: (text: string) => string,
+): InboundDetails {
+  if (typeof value !== "object" || value === null) return {};
+  const record = value as Record<string, unknown>;
+  const user = (record["externalUser"] ?? {}) as Record<string, unknown>;
+  const id = clip(user["id"], redact);
+  const handle = clip(user["handle"], redact);
+  const displayName = clip(user["displayName"], redact);
+  const objectRef = clip(record["objectRef"], redact);
+  const objectLabel = clip(record["objectLabel"], redact);
+  const reason = InboundReason.safeParse(record["reason"]);
+  return {
+    ...(id === undefined
+      ? {}
+      : {
+          externalUser: {
+            id,
+            ...(handle === undefined ? {} : { handle }),
+            ...(displayName === undefined ? {} : { displayName }),
+          },
+        }),
+    ...(objectRef === undefined ? {} : { objectRef }),
+    ...(objectLabel === undefined ? {} : { objectLabel }),
+    ...(reason.success ? { reason: reason.data } : {}),
   };
 }

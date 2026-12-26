@@ -1,5 +1,13 @@
 import { asc, eq, isNotNull } from "drizzle-orm";
-import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
+import { err } from "neverthrow";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vite-plus/test";
 
 import {
   GMAIL_LABEL_SCOPE,
@@ -12,6 +20,7 @@ import { sessionTable, userTable } from "@/server/database/auth.schema";
 import {
   externalIdentityTable,
   gmailDeliveredTable,
+  gmailEventTable,
   gmailWatchTable,
   integrationTable,
   oauthAccountTable,
@@ -362,6 +371,196 @@ describe("Gmail inbound", () => {
       expect.stringContaining("/message/m1"),
       expect.stringContaining("/message/m4"),
     ]);
+  });
+
+  it("records what happened to each message without its subject", async () => {
+    const { lead, id, token } = await connected();
+    const passed =
+      "mx.google.com; dmarc=pass (p=NONE) header.from=example.test";
+    gmail.receive(mail("m1", "Ann <ann@example.test>"));
+    await deliver(
+      token,
+      gmail.receive(mail("m2", "kent@example.test", { auth: passed })),
+    );
+    await cradle.integrations.setAllowUnknownSenders(id, false, person.id);
+    gmail.receive(mail("m3", "bob@example.test"));
+    await deliver(
+      token,
+      gmail.receive(mail("m4", "cid@example.test", { auth: passed })),
+    );
+    const rows = await cradle.database
+      .select()
+      .from(gmailEventTable)
+      .where(eq(gmailEventTable.integrationId, id))
+      .orderBy(asc(gmailEventTable.messageId));
+    expect(
+      rows.map((row) => [row.senderAddress, row.outcome, row.reason]),
+    ).toEqual([
+      ["ann@example.test", "delivered", null],
+      ["kent@example.test", "ignored", "own action"],
+      ["bob@example.test", "skipped", "failed sender check"],
+      ["cid@example.test", "skipped", "unknown sender"],
+    ]);
+    expect(rows[0]).toMatchObject({ senderName: "Ann", agentId: lead.id });
+    expect(JSON.stringify(rows)).not.toContain("Subject");
+    await cradle.gmailInbound.renew(new Date(Date.now() + 31 * 86_400_000));
+    expect(
+      await cradle.database
+        .select()
+        .from(gmailEventTable)
+        .where(eq(gmailEventTable.integrationId, id)),
+    ).toEqual([]);
+  });
+
+  async function events(id: string) {
+    return (
+      await cradle.integrationEvents.list({
+        integrationId: id,
+        page: 1,
+        search: "",
+        outcomes: ["delivered", "failed", "ignored", "pending", "skipped"],
+        sort: "time",
+        direction: "asc",
+      })
+    )._unsafeUnwrap().events;
+  }
+
+  it("lists a delivered message from the desk after its event expired", async () => {
+    const { lead, id, token } = await connected();
+    await deliver(token, gmail.receive(mail("m1", "ann@example.test")));
+    await cradle.database
+      .delete(gmailEventTable)
+      .where(eq(gmailEventTable.integrationId, id));
+    expect(await events(id)).toMatchObject([
+      { id: "m1", outcome: "delivered", agentIds: [lead.id] },
+    ]);
+  });
+
+  it("redacts the sender after its event expired, and provider errors", async () => {
+    const { id, token } = await connected();
+    const value = "synthetic-sentinel";
+    const from = `Ann ${value} <ann@example.test>`;
+    await deliver(token, gmail.receive(mail("m1", from)));
+    cradle.secrets.redactor.add("sentinel", value);
+    try {
+      await deliver(token, gmail.receive(mail("m2", from)));
+      await cradle.database
+        .delete(gmailEventTable)
+        .where(eq(gmailEventTable.integrationId, id));
+      const listed = await events(id);
+      expect(listed.map((row) => row.id).sort()).toEqual(["m1", "m2"]);
+      expect(JSON.stringify(listed)).not.toContain(value);
+      const [stored] = await cradle.database
+        .select()
+        .from(deskMessageTable)
+        .where(eq(deskMessageTable.requestId, `gmail:${id}:m2`));
+      expect(JSON.stringify(stored?.sender)).not.toContain(value);
+      gmail.failures.push({
+        status: 400,
+        body: { error: { message: `Bad ${value}` } },
+      });
+      await deliver(token, gmail.receive(mail("m3", "ann@example.test")));
+      const error = (await watchRow(id))?.error;
+      expect(error).toContain("Bad");
+      expect(error).not.toContain(value);
+    } finally {
+      cradle.secrets.redactor.remove(value);
+    }
+  });
+
+  it("tells an unknown sender from one that failed the sender check", async () => {
+    const { id, token } = await connected();
+    await cradle.integrations.setAllowUnknownSenders(id, false, person.id);
+    gmail.receive(
+      mail("m1", "cid@example.test", {
+        auth: "mx.google.com; dmarc=pass (p=NONE) header.from=example.test",
+      }),
+    );
+    await deliver(token, gmail.receive(mail("m2", "bob@example.test")));
+    expect(
+      (await events(id))
+        .toSorted((a, b) => a.id.localeCompare(b.id))
+        .map((row) => [row.id, row.reason, row.lookup]),
+    ).toEqual([
+      ["m1", "unknown sender", "no match"],
+      ["m2", "failed sender check", null],
+    ]);
+  });
+
+  it("keeps the redacted sender when a retry cannot read the message", async () => {
+    const { id, token } = await connected();
+    const value = "synthetic-sentinel";
+    cradle.secrets.redactor.add("sentinel", value);
+    const send = vi.spyOn(cradle.desks, "send");
+    try {
+      send.mockResolvedValue(err({ type: "AGENT_NOT_FOUND" }));
+      const last = gmail.receive(mail("m1", `Ann ${value} <ann@example.test>`));
+      await deliver(token, last);
+      const [pending] = await events(id);
+      expect(pending).toMatchObject({
+        outcome: "pending",
+        sender: { id: "ann@example.test" },
+      });
+      expect(JSON.stringify(pending)).not.toContain(value);
+      gmail.state.unreadable = true;
+      await deliver(token, last);
+      expect((await events(id))[0]).toMatchObject({
+        outcome: "failed",
+        sender: pending?.sender,
+      });
+    } finally {
+      send.mockRestore();
+      cradle.secrets.redactor.remove(value);
+    }
+  });
+
+  it("leaves no event pending when inbound mail stops during a delivery", async () => {
+    const { id, token } = await connected();
+    const started = Promise.withResolvers<undefined>();
+    const stopped = Promise.withResolvers<undefined>();
+    const send = vi.spyOn(cradle.desks, "send").mockImplementation(async () => {
+      started.resolve(undefined);
+      await stopped.promise;
+      return err({ type: "AGENT_NOT_FOUND" });
+    });
+    try {
+      const delivery = deliver(
+        token,
+        gmail.receive(mail("m1", "ann@example.test")),
+      );
+      await started.promise;
+      await cradle.gmailInbound.stopWatch(id);
+      stopped.resolve(undefined);
+      await delivery;
+      expect((await events(id)).map((row) => row.outcome)).toEqual(["failed"]);
+    } finally {
+      stopped.resolve(undefined);
+      send.mockRestore();
+    }
+  });
+
+  it("records a failed read, then updates the same event on retry", async () => {
+    const { lead, id, token } = await connected();
+    const outcomes = async () =>
+      (await events(id))
+        .toSorted((a, b) => a.id.localeCompare(b.id))
+        .map((row) => [row.id, row.outcome, row.reason]);
+    gmail.receive(mail("m1", "kent@example.test", { labelIds: ["SENT"] }));
+    const last = gmail.receive(mail("m2", "ann@example.test"));
+    gmail.state.unreadable = true;
+    await deliver(token, last);
+    expect(await outcomes()).toEqual([
+      ["m1", "ignored", "own action"],
+      ["m2", "failed", null],
+    ]);
+    expect(await desk(lead.id)).toHaveLength(0);
+    gmail.state.unreadable = false;
+    await deliver(token, last);
+    expect(await outcomes()).toEqual([
+      ["m1", "ignored", "own action"],
+      ["m2", "delivered", null],
+    ]);
+    expect(await desk(lead.id)).toHaveLength(1);
   });
 
   it("wakes the thread owner for an unlisted reply to mail it sent", async () => {

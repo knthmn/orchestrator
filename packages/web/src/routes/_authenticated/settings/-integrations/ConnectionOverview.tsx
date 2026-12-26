@@ -4,12 +4,9 @@ import { useEffect, useEffectEvent, useRef } from "react";
 
 import { AgentNameById } from "@/components/agent/AgentName";
 import { Fact, Facts } from "@/components/page/Facts";
-import { StateIndicator } from "@/components/page/StateIndicator";
-import { RelativeTime } from "@/components/ui/relative-time";
 import type { IntegrationDto } from "@/definitions/integration.defn";
-import { TriggerRunStatus } from "@/definitions/trigger.defn";
-import { useRunStatusLabel } from "@/hooks/useRunStatusLabel";
 
+import { LatestEvent } from "./ConnectionEvents";
 import { ConnectionProblems } from "./ConnectionProblems";
 import { ConnectionTabLink } from "./ConnectionTabLink";
 import { type ConnectionAction, connectionTabs } from "./connectionTabs";
@@ -86,51 +83,18 @@ export function ConnectionOverview({
             </span>
           </Fact>
         ) : null}
-        <LastEvent integration={integration} />
       </Facts>
+      {connectionTabs(integration).includes("events") ? (
+        <LatestEvent
+          key={integration.id}
+          integration={integration}
+          allEvents={
+            <ConnectionTabLink id={integration.id} tab="events">
+              <Trans>All events</Trans>
+            </ConnectionTabLink>
+          }
+        />
+      ) : null}
     </div>
-  );
-}
-
-function LastEvent({ integration }: { integration: IntegrationDto }) {
-  const statusLabel = useRunStatusLabel();
-  const inbound = integration.account?.inbound ?? null;
-  if (integration.handlers.length === 0 && inbound === null) return null;
-  const last = [
-    ...integration.handlers.map((handler) => ({
-      at: handler.lastRunAt,
-      status: handler.lastRunStatus,
-    })),
-    { at: inbound?.lastNotificationAt ?? null, status: null },
-  ]
-    .flatMap(({ at, status }) => (at === null ? [] : [{ at, status }]))
-    .toSorted((a, b) => b.at.getTime() - a.at.getTime())[0];
-  return (
-    <Fact label={<Trans>Last event</Trans>}>
-      {last === undefined ? (
-        <span className="text-muted-foreground">
-          <Trans>None yet</Trans>
-        </span>
-      ) : (
-        <span className="flex flex-wrap items-baseline gap-x-3">
-          <RelativeTime date={last.at} />
-          {last.status === null ? null : (
-            <StateIndicator
-              state={
-                last.status === "failed"
-                  ? "failed"
-                  : last.status === "pending"
-                    ? "working"
-                    : "quiet"
-              }
-            >
-              {statusLabel(
-                TriggerRunStatus.nullable().catch(null).parse(last.status),
-              )}
-            </StateIndicator>
-          )}
-        </span>
-      )}
-    </Fact>
   );
 }

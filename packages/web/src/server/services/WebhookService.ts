@@ -10,12 +10,14 @@ import {
   isNotNull,
   isNull,
   lt,
+  lte,
   not,
   or,
   sql,
 } from "drizzle-orm";
 import { err, ok, type Result } from "neverthrow";
 
+import type { WebhookRefusalReason } from "@/definitions/integrationEvent.defn";
 import type {
   TriggerResponse,
   TriggerRunStatus,
@@ -83,7 +85,10 @@ export class WebhookService {
     const found = await triggers.get(webhook.triggerId);
     if (found.isErr()) return err({ type: "WEBHOOK_NOT_FOUND" });
     const trigger = found.value;
-    if (trigger.pausedAt !== null) return err({ type: "WEBHOOK_PAUSED" });
+    if (trigger.pausedAt !== null) {
+      await this.#refused(trigger.id, "paused", now);
+      return err({ type: "WEBHOOK_PAUSED" });
+    }
     if (
       trigger.ownerAgentId === null &&
       trigger.webhook?.signingState === "missing"
@@ -106,6 +111,7 @@ export class WebhookService {
       const freeAt =
         (oldest?.receivedAt.getTime() ?? now.getTime()) +
         WEBHOOK_RATE_WINDOW_MS;
+      await this.#refused(trigger.id, "rate limit", now);
       return err({
         type: "RATE_LIMITED",
         data: {
@@ -120,10 +126,14 @@ export class WebhookService {
       input.contentLength !== undefined &&
       input.contentLength > webhook.maxBodyBytes
     ) {
+      await this.#refused(trigger.id, "too large", now);
       return err({ type: "BODY_TOO_LARGE" });
     }
     const body = await readLimited(input.body, webhook.maxBodyBytes);
-    if (body === undefined) return err({ type: "BODY_TOO_LARGE" });
+    if (body === undefined) {
+      await this.#refused(trigger.id, "too large", now);
+      return err({ type: "BODY_TOO_LARGE" });
+    }
 
     const id = randomUUID();
     const headers = input.headers.filter(
@@ -175,6 +185,25 @@ export class WebhookService {
       });
     }
     return ok(run?.status === "failed" ? null : (run?.response ?? null));
+  }
+
+  async #refused(
+    triggerId: string,
+    reason: WebhookRefusalReason,
+    now: Date,
+  ): Promise<void> {
+    await this.deps.database
+      .update(webhookTable)
+      .set({ lastRefusedAt: now, lastRefusedReason: reason })
+      .where(
+        and(
+          eq(webhookTable.triggerId, triggerId),
+          or(
+            isNull(webhookTable.lastRefusedAt),
+            lte(webhookTable.lastRefusedAt, now),
+          ),
+        ),
+      );
   }
 
   async requests(

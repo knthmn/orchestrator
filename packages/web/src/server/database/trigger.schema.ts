@@ -12,6 +12,7 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 
+import type { InboundDetails } from "@/definitions/integrationEvent.defn";
 import type {
   TriggerCreator,
   TriggerKind,
@@ -91,6 +92,7 @@ export const triggerRunTable = snakeCase.table(
     error: text(),
     log: jsonb().$type<TriggerLogEntry[]>().notNull(),
     response: jsonb().$type<TriggerResponse>(),
+    inbound: jsonb().$type<InboundDetails>(),
     startedAt: timestamp().notNull().defaultNow(),
     finishedAt: timestamp(),
   },

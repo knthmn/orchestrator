@@ -18,6 +18,7 @@ import { DocsService } from "@/server/services/DocsService";
 import { DurableStorageService } from "@/server/services/DurableStorageService";
 import { GmailInboundService } from "@/server/services/GmailInboundService";
 import { IntegrationCliService } from "@/server/services/IntegrationCliService";
+import { IntegrationEventService } from "@/server/services/IntegrationEventService";
 import { IntegrationService } from "@/server/services/IntegrationService";
 import { MetricsImportService } from "@/server/services/MetricsImportService";
 import { MetricsRepository } from "@/server/services/MetricsRepository";
@@ -79,4 +80,5 @@ export const serviceRegistrations: NameAndRegistrationPair<Cradle> = {
   ciDelivery: asClass(CiDeliveryService).singleton(),
   oauth: asClass(OAuthService).singleton(),
   gmailInbound: asClass(GmailInboundService).singleton(),
+  integrationEvents: asClass(IntegrationEventService).singleton(),
 };

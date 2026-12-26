@@ -257,35 +257,62 @@ async function digest(bytes) {
   return hex(await crypto.subtle.digest("SHA-256", bytes));
 }
 
+function subject(body) {
+  const data = body.data || {};
+  if (!data.project) return {};
+  const id = body.event === "issue" ? data.id : data.issue;
+  if (!id) return { objectRef: String(data.project) };
+  return { objectRef: data.project + "/" + id, ...(body.event === "issue" ? { objectLabel: data.name } : {}) };
+}
+
 async function handle(event, integration) {
   const request = event.request;
   if (!(await verify(request, integration.signingSecret))) {
+    integration.record({ reason: integration.signingSecret === undefined ? "no signing secret" : "invalid signature" });
     return { events: [], response: { status: 401, body: "Invalid signature" } };
   }
   const ok = { status: 200, body: "ok" };
+  let body;
+  try { body = request.json(); } catch { body = null; }
+  if (body === null || typeof body !== "object" || Array.isArray(body)) {
+    integration.record({ reason: "invalid body" });
+    return { events: [], response: { status: 400, body: "invalid JSON" } };
+  }
+  const actor = body.activity && body.activity.actor;
+  const name = actor ? [actor.first_name, actor.last_name].filter(Boolean).join(" ") : "";
+  const externalUser = actor && actor.id ? {
+    id: String(actor.id),
+    ...(actor.display_name ? { handle: actor.display_name } : {}),
+    ...(name ? { displayName: name } : {}),
+  } : undefined;
+  integration.record({ ...subject(body), ...(externalUser ? { externalUser } : {}) });
   const previous = integration.state || {};
   const seen = Array.isArray(previous.seen) ? previous.seen : [];
   const id = await digest(request.body);
-  if (seen.includes(id)) return { events: [], response: ok };
+  if (seen.includes(id)) {
+    integration.record({ reason: "repeated" });
+    return { events: [], response: ok };
+  }
   const remember = (extra) => ({ ...previous, ...extra, seen: [...seen, id].slice(-SEEN_MAX) });
-  const body = request.json();
-  const actor = body.activity && body.activity.actor;
-  if (body.workspace_slug !== workspace(integration).slug || !actor || !actor.id) {
+  const elsewhere = body.workspace_slug !== workspace(integration).slug;
+  if (elsewhere || !actor || !actor.id) {
+    integration.record({ reason: elsewhere ? "other workspace" : "unsupported" });
     return { events: [], state: remember({}), response: ok };
   }
   const account = await ownAccount(integration, await digest(new TextEncoder().encode(integration.credential)));
   const state = remember({ self: account });
-  if (actor.id === account.id) return { events: [], state, response: ok };
+  if (actor.id === account.id) {
+    integration.record({ reason: "own action" });
+    return { events: [], state, response: ok };
+  }
   const described = describe(body, account.id);
-  if (described === undefined) return { events: [], state, response: ok };
-  const name = [actor.first_name, actor.last_name].filter(Boolean).join(" ");
+  if (described === undefined) {
+    integration.record({ reason: "unsupported" });
+    return { events: [], state, response: ok };
+  }
   return {
     events: [{
-      externalUser: {
-        id: String(actor.id),
-        ...(actor.display_name ? { handle: actor.display_name } : {}),
-        ...(name ? { displayName: name } : {}),
-      },
+      externalUser,
       objectRef: described.objectRef,
       parentRef: described.parentRef,
       kind: described.kind,

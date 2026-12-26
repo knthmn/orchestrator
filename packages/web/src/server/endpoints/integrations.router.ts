@@ -26,6 +26,13 @@ import {
   IntegrationUnknownSendersInput,
 } from "@/definitions/integration.defn";
 import {
+  IntegrationEventDetailsDto,
+  IntegrationEventDto,
+  IntegrationEventRef,
+  IntegrationEventsInput,
+  IntegrationEventsPage,
+} from "@/definitions/integrationEvent.defn";
+import {
   authenticatedProcedure,
   credentialProcedure,
   personActor,
@@ -202,6 +209,42 @@ export const integrationsRouter = {
       );
       return context.cradle.integrations.objects(integration, query);
     }),
+  events: authenticatedProcedure
+    .errors({ INTEGRATION_NOT_FOUND: { status: 404 } })
+    .input(IntegrationEventsInput)
+    .output(IntegrationEventsPage)
+    .handler(async ({ context, input, errors }) =>
+      unwrapOrThrowORPC(
+        await context.cradle.integrationEvents.list(input),
+        errors,
+      ),
+    ),
+  latestEvent: authenticatedProcedure
+    .errors({ INTEGRATION_NOT_FOUND: { status: 404 } })
+    .input(IntegrationEventRef.pick({ integrationId: true }))
+    .output(IntegrationEventDto.nullable())
+    .handler(async ({ context, input, errors }) =>
+      unwrapOrThrowORPC(
+        await context.cradle.integrationEvents.latest(input.integrationId),
+        errors,
+      ),
+    ),
+  event: authenticatedProcedure
+    .errors({
+      INTEGRATION_NOT_FOUND: { status: 404 },
+      EVENT_NOT_FOUND: { status: 404 },
+    })
+    .input(IntegrationEventRef)
+    .output(IntegrationEventDetailsDto)
+    .handler(async ({ context, input, errors }) =>
+      unwrapOrThrowORPC(
+        await context.cradle.integrationEvents.get(
+          input.integrationId,
+          input.eventId,
+        ),
+        errors,
+      ),
+    ),
   removeObject: authenticatedProcedure
     .errors(editErrors)
     .input(IntegrationObjectRef)

@@ -3,7 +3,6 @@ import { Trans, useLingui } from "@lingui/react/macro";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { useRef, useState } from "react";
-import * as z from "zod";
 
 import { routeCrumbs } from "@/components/page/Breadcrumbs";
 import {
@@ -22,6 +21,10 @@ import { AccountConnectionHeader } from "../-integrations/AccountConnection";
 import { ConnectionAccess } from "../-integrations/ConnectionAccess";
 import { connectionAttention } from "../-integrations/connectionAttention";
 import { ConnectionConfiguration } from "../-integrations/ConnectionConfiguration";
+import {
+  ConnectionEvents,
+  eventSearchSchema,
+} from "../-integrations/ConnectionEvents";
 import { ConnectionOverview } from "../-integrations/ConnectionOverview";
 import { ConnectionRouting } from "../-integrations/ConnectionRouting";
 import {
@@ -37,7 +40,7 @@ import { ResetSigningSecretDialog } from "../-integrations/ResetSigningSecretDia
 export const Route = createFileRoute(
   "/_authenticated/settings/integrations/$integrationId",
 )({
-  validateSearch: z.object({
+  validateSearch: eventSearchSchema.extend({
     tab: connectionTabSchema.optional().catch(undefined),
   }),
   component: ConnectionPage,
@@ -123,6 +126,7 @@ function ConnectionPage() {
     overview: t`Overview`,
     access: t`Access`,
     routing: t`Routing`,
+    events: t`Events`,
     configuration: t`Configuration`,
   };
   const toList = () => void navigate({ to: "/settings/integrations" });
@@ -208,6 +212,20 @@ function ConnectionPage() {
             integration={integration}
             scopes={scopeList}
             editable={editable}
+          />
+        </TabsPanel>
+        <TabsPanel value="events">
+          <ConnectionEvents
+            key={integration.id}
+            integration={integration}
+            search={search}
+            onSearch={(next) => {
+              void navigate({
+                search: { ...next, tab: "events" },
+                replace: true,
+                resetScroll: false,
+              });
+            }}
           />
         </TabsPanel>
         <TabsPanel value="configuration">

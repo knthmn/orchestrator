@@ -2027,6 +2027,33 @@ describe("IntegrationService", () => {
       "issue opened acme/widgets#8 Ann (ann@example.com)",
     ]);
 
+    await send("ping", { repository, sender: { id: 7, login: "ann" } });
+    await send("issues", null);
+    const listed = (
+      await cradle.integrationEvents.list({
+        integrationId: integration.id,
+        page: 1,
+        search: "",
+        outcomes: ["ignored", "rejected"],
+        sort: "time",
+        direction: "asc",
+      })
+    )._unsafeUnwrap().events;
+    expect(
+      listed.map((row) => [row.reason, row.sender?.handle, row.objectLabel]),
+    ).toEqual([
+      ["own action", "bot", "Fix"],
+      ["setup", "ann", null],
+      ["invalid body", undefined, null],
+    ]);
+    const lastRejected = async () =>
+      (await cradle.integrations.list("https://app.test")).find(
+        (item) => item.id === integration.id,
+      )?.handlers[0]?.lastEventRejected;
+    expect(await lastRejected()).toBe(true);
+    await send("ping", { repository, sender: { id: 7, login: "ann" } });
+    expect(await lastRejected()).toBe(false);
+
     await cradle.integrations.setAllowUnknownSenders(integration.id, true);
     await send("issue_comment", {
       action: "created",
@@ -2211,6 +2238,19 @@ describe("IntegrationService", () => {
     expect(await statuses(dev.id)).toEqual([first, second]);
     expect(last?.text).toContain(`CI passed for acme/widgets#6 at ${second}`);
     expect(await statuses(lead.id)).toEqual([]);
+    const ignored = (
+      await cradle.integrationEvents.list({
+        integrationId: integration.id,
+        page: 1,
+        search: "",
+        outcomes: ["ignored"],
+        sort: "time",
+        direction: "asc",
+      })
+    )._unsafeUnwrap().events;
+    expect(ignored.map((row) => row.reason)).toEqual(
+      Array.from({ length: 4 }, () => "ci status"),
+    );
   });
 
   async function githubApp(
@@ -2454,6 +2494,113 @@ describe("IntegrationService", () => {
     expect(logs).not.toContain("PRIVATE KEY");
   });
 
+  it("shows a CI update without a matching connection as skipped", async () => {
+    const cradle = newProcess([githubKind]);
+    const { rootIntegration } = await githubApp(cradle);
+    const dto = (await cradle.integrations.list("https://app.test")).find(
+      (item) => item.id === rootIntegration.id,
+    );
+    const sha = "a".repeat(40);
+    const body = new TextEncoder().encode(
+      JSON.stringify({
+        action: "synchronize",
+        installation: { id: 999 },
+        repository: { full_name: "Acme/Widgets" },
+        sender: ann,
+        pull_request: { number: 6, title: "Fix", head: { sha } },
+      }),
+    );
+    const mac = createHmac("sha256", "hook-secret").update(body).digest("hex");
+    await cradle.webhooks.receive({
+      token: dto?.handlers[0]?.webhookUrl?.split("/").at(-1) ?? "",
+      method: "POST",
+      query: "",
+      headers: [
+        ["content-type", "application/json"],
+        ["x-github-event", "pull_request"],
+        ["x-hub-signature-256", `sha256=${mac}`],
+      ],
+      contentLength: body.byteLength,
+      body: new Response(body).body,
+    });
+    expect(
+      (
+        await cradle.integrationEvents.latest(rootIntegration.id)
+      )._unsafeUnwrap(),
+    ).toMatchObject({ outcome: "skipped", reason: "no connection" });
+  });
+
+  it("ignores a CI update for a pull request nobody owns", async () => {
+    const cradle = newProcess([githubKind]);
+    const { rootIntegration, lastLog } = await githubApp(cradle);
+    const dto = (await cradle.integrations.list("https://app.test")).find(
+      (item) => item.id === rootIntegration.id,
+    );
+    const sha = "a".repeat(40);
+    const body = new TextEncoder().encode(
+      JSON.stringify({
+        action: "synchronize",
+        installation: { id: 111 },
+        repository: { full_name: "Acme/Widgets" },
+        sender: ann,
+        pull_request: { number: 6, title: "Fix", head: { sha } },
+      }),
+    );
+    const mac = createHmac("sha256", "hook-secret").update(body).digest("hex");
+    await cradle.webhooks.receive({
+      token: dto?.handlers[0]?.webhookUrl?.split("/").at(-1) ?? "",
+      method: "POST",
+      query: "",
+      headers: [
+        ["content-type", "application/json"],
+        ["x-github-event", "pull_request"],
+        ["x-hub-signature-256", `sha256=${mac}`],
+      ],
+      contentLength: body.byteLength,
+      body: new Response(body).body,
+    });
+    const [event] = (
+      await cradle.integrationEvents.list({
+        integrationId: rootIntegration.id,
+        page: 1,
+        search: "",
+        outcomes: ["ignored"],
+        sort: "time",
+        direction: "desc",
+      })
+    )._unsafeUnwrap().events;
+    const [watch] = await cradle.database.select().from(ciWatchTable);
+    expect({
+      reason: event?.reason,
+      ci: (await lastLog()).filter((entry) => entry.type === "ci"),
+      watched: watch !== undefined,
+    }).toEqual({
+      reason: "ci status",
+      ci: [{ type: "ci", outcome: "tracked", objectRefs: [] }],
+      watched: false,
+    });
+  });
+
+  it("rejects events of a connection without a signing secret", async () => {
+    const cradle = newProcess([githubKind]);
+    const { rootIntegration, triggerId, send } = await githubApp(cradle);
+    (
+      await cradle.integrations.resetSigningSecret(rootIntegration.id)
+    )._unsafeUnwrap();
+    const trigger = (await cradle.triggers.get(triggerId))._unsafeUnwrap();
+    const result = await send(111, ann);
+    expect({
+      result: result.isOk() ? result.value?.status : result.error.type,
+      event: (
+        await cradle.integrationEvents.latest(rootIntegration.id)
+      )._unsafeUnwrap(),
+    }).toMatchObject({
+      result: 401,
+      event: { outcome: "rejected", reason: "no signing secret" },
+    });
+    expect(trigger.webhook?.signingState).not.toBe("missing");
+  });
+
   it("stops redacting a minted token once it has expired", async () => {
     const cradle = newProcess([githubKind]);
     const { dev, teamIntegration } = await githubApp(cradle);
@@ -2523,6 +2670,22 @@ describe("IntegrationService", () => {
     expect(await received(dev.id)).toEqual([
       `acme/widgets#222 ${teamIntegration.id}`,
     ]);
+    await cradle.integrations.setEventAgent(rootIntegration.id, null);
+    await send(111, ann, "", teamToken);
+    const [latest] = (
+      await cradle.integrationEvents.list({
+        integrationId: teamIntegration.id,
+        page: 1,
+        search: "",
+        outcomes: ["skipped"],
+        sort: "time",
+        direction: "desc",
+      })
+    )._unsafeUnwrap().events;
+    expect(latest).toMatchObject({
+      reason: "no event agent",
+      routedThrough: { id: rootIntegration.id },
+    });
   });
 
   it("drops app events at a token integration and routes its repository webhooks as before", async () => {

@@ -13,6 +13,8 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 
+import type { WebhookRefusalReason } from "@/definitions/integrationEvent.defn";
+
 import { triggerTable } from "./trigger.schema";
 
 const bytea = customType<{ data: Buffer; driverData: Buffer }>({
@@ -33,6 +35,8 @@ export const webhookTable = snakeCase.table(
     maxRequestsPerHour: integer().notNull(),
     requestCount: bigint({ mode: "number" }).notNull(),
     lastRequestAt: timestamp(),
+    lastRefusedAt: timestamp(),
+    lastRefusedReason: text().$type<WebhookRefusalReason>(),
   },
   (table) => [
     check(

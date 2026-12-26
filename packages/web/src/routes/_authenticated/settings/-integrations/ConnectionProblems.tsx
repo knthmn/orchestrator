@@ -90,6 +90,9 @@ function Problem({
   const failed = integration.handlers.find(
     (handler) => handler.lastRunStatus === "failed",
   );
+  const rejected = integration.handlers.find(
+    (handler) => handler.lastEventRejected,
+  );
   const button = (label: ReactNode, onClick: () => void, isPending = false) => (
     <Button variant="outline" size="sm" isPending={isPending} onClick={onClick}>
       {label}
@@ -210,6 +213,27 @@ function Problem({
                 later event does not fail.
               </Trans>
             ),
+          action: (
+            <ConnectionTabLink id={integration.id} tab="events">
+              <Trans>See events</Trans>
+            </ConnectionTabLink>
+          ),
+        };
+      case "event-rejected":
+        return {
+          text:
+            rejected?.lastRunAt == null ? null : (
+              <Trans>
+                The last {service} event was rejected{" "}
+                <RelativeTime date={rejected.lastRunAt} />. This clears when a
+                later event passes verification.
+              </Trans>
+            ),
+          action: (
+            <ConnectionTabLink id={integration.id} tab="events">
+              <Trans>See events</Trans>
+            </ConnectionTabLink>
+          ),
         };
     }
   })();
@@ -217,7 +241,11 @@ function Problem({
     <li className="flex flex-wrap items-center justify-between gap-3 py-4 first:pt-0">
       <div className="min-w-0 grow basis-72 space-y-1">
         <StateIndicator
-          state={problem === "event-failed" ? "failed" : "attention"}
+          state={
+            problem === "event-failed" || problem === "event-rejected"
+              ? "failed"
+              : "attention"
+          }
         >
           {attention[problem]}
         </StateIndicator>

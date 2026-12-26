@@ -15,6 +15,7 @@ import {
 import { err, ok, type Result } from "neverthrow";
 
 import { normalizeAgentRef } from "@/definitions/agent.defn";
+import type { InboundDetails } from "@/definitions/integrationEvent.defn";
 import type { ScopeActor } from "@/definitions/scope.defn";
 import {
   SECRET_VALUE_MAX_LENGTH,
@@ -63,7 +64,10 @@ import {
   triggerTargetTable,
 } from "@/server/database/trigger.schema";
 import { webhookTable } from "@/server/database/webhook.schema";
-import { parseInboundResult } from "@/server/integrations/inbound";
+import {
+  parseInboundResult,
+  readInboundRecord,
+} from "@/server/integrations/inbound";
 import type { InboundHandlerSpec } from "@/server/integrations/kinds";
 import type { AgentRow } from "@/server/services/AgentService";
 import { logGrant, removeTriggerGrants } from "@/server/services/grants";
@@ -956,6 +960,7 @@ export class TriggerService {
         newState: null,
         error: computed.error,
         log: computed.log,
+        inbound: computed.inbound,
         finishedAt: new Date(),
       });
       await this.#reportFailure(trigger, run, event);
@@ -977,6 +982,7 @@ export class TriggerService {
         response: redactResponse(computed.response, (text) =>
           this.redact(text),
         ),
+        inbound: computed.inbound,
         finishedAt: null,
       });
     } catch {
@@ -993,6 +999,7 @@ export class TriggerService {
         error:
           "The run could not be stored, for example because its messages or log are too large.",
         log: [],
+        inbound: computed.inbound,
         finishedAt: new Date(),
       });
       await this.#reportFailure(trigger, failed, event);
@@ -1179,7 +1186,11 @@ export class TriggerService {
     event: HandlerEvent,
     dryRun: boolean,
   ): Promise<Computed> {
+    const inbound: InboundDetails = {};
+    const readRecord = (details: unknown) =>
+      readInboundRecord(details, (text) => this.redact(text));
     const failed = (error: string, log: TriggerLogEntry[] = []): Computed => ({
+      inbound,
       messages: [],
       newState: undefined,
       response: null,
@@ -1217,12 +1228,18 @@ export class TriggerService {
       {
         allowedHosts: this.deps.integrations.allowedHosts(integration),
         redact: (text) => this.redact(text),
+        onRecord: (details) => Object.assign(inbound, readRecord(details)),
         ...(this.fetch === undefined ? {} : { fetch: this.fetch }),
       },
       parseInboundResult,
     );
     if (outcome.type === "error") return failed(outcome.message, outcome.log);
     const log = outcome.log;
+    const [first] = outcome.value.events;
+    if (first !== undefined) {
+      const { externalUser, objectRef } = first;
+      Object.assign(inbound, readRecord({ externalUser, objectRef }));
+    }
     const { routingKey } = outcome.value;
     let target: TriggerIntegration | undefined = integration;
     if (
@@ -1235,6 +1252,7 @@ export class TriggerService {
       );
       target = found.type === "found" ? found.integration : undefined;
       if (found.type !== "found") {
+        delete inbound.reason;
         log.push({
           type: "no integration",
           routingKey: this.redact(routingKey),
@@ -1261,6 +1279,8 @@ export class TriggerService {
         });
       }
     }
+    if (target !== undefined && target.id !== integration.id)
+      inbound.routedIntegrationId = target.id;
     const routed =
       target === undefined
         ? []
@@ -1313,6 +1333,9 @@ export class TriggerService {
         log.push({
           type: "no receiver",
           objectRef: this.redact(event.objectRef),
+          ...(route.type === "no receiver" && route.reason !== undefined
+            ? { reason: route.reason }
+            : {}),
         });
         continue;
       }
@@ -1350,6 +1373,7 @@ export class TriggerService {
       log.push({ type: "signing secret", ...recorded.value });
     }
     return {
+      inbound,
       messages,
       newState: outcome.value.state,
       response: outcome.value.response,
@@ -2426,6 +2450,7 @@ async function setGrants(
 }
 
 type Computed = {
+  inbound?: InboundDetails;
   messages: TriggerMessage[];
   newState: { value: unknown } | undefined;
   response: TriggerResponse | null;

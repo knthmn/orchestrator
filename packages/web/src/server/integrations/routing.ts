@@ -20,7 +20,7 @@ export type Route =
   | { type: "agent"; agentId: string }
   | { type: "unknown sender" }
   | { type: "not owned" }
-  | { type: "no receiver" };
+  | { type: "no receiver"; reason?: "archived" };
 
 export function ownerChain(event: {
   objectRef: string;
@@ -61,10 +61,12 @@ export function routeEvent(input: RouteInput): Route {
     return agent === undefined || agent.archivedAt !== null ? undefined : agent;
   };
   const fallback = (): Route => {
-    const agent = active(input.integration.eventAgentId);
-    return agent === undefined
-      ? { type: "no receiver" }
-      : { type: "agent", agentId: agent.id };
+    const { eventAgentId } = input.integration;
+    const agent = active(eventAgentId);
+    if (agent !== undefined) return { type: "agent", agentId: agent.id };
+    return eventAgentId !== null && input.agents.has(eventAgentId)
+      ? { type: "no receiver", reason: "archived" }
+      : { type: "no receiver" };
   };
   const owner =
     input.known || input.ownersForAnySender === true

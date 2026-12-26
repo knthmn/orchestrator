@@ -60,6 +60,7 @@ export const IntegrationHandlerDto = z.object({
   paused: z.boolean(),
   lastRunAt: z.date().nullable(),
   lastRunStatus: z.string().nullable(),
+  lastEventRejected: z.boolean(),
 });
 
 const ConfigColumnDto = z.object({

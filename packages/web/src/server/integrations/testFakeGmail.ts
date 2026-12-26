@@ -35,6 +35,7 @@ export function startFakeGmail(
     expiredBelow: 0,
     pageSize: 500,
     watchFailure: undefined as { status: number; body: object } | undefined,
+    unreadable: false,
   };
 
   function json(status: number, body: object) {
@@ -102,6 +103,8 @@ export function startFakeGmail(
     const failure = failures.shift();
     if (failure) return json(failure.status, failure.body);
     const format = url.searchParams.get("format") ?? "full";
+    if (state.unreadable && path.startsWith("/messages/"))
+      return json(503, { error: { message: "Unavailable" } });
     if (path === "/watch") {
       if (state.watchFailure)
         return json(state.watchFailure.status, state.watchFailure.body);
