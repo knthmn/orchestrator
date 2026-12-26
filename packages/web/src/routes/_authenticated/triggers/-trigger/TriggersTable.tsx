@@ -1,10 +1,8 @@
-import { plural } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
-import { Link } from "@tanstack/react-router";
 import { EllipsisIcon, PauseIcon, PlayIcon, Trash2Icon } from "lucide-react";
 import type { RefObject } from "react";
 
-import { AgentNameById } from "@/components/agent/AgentName";
+import { WakesSummary } from "@/components/agent/WakesSummary";
 import {
   type DataColumn,
   DataTable,
@@ -67,7 +65,7 @@ export function TriggersTable({
             }
           />
           <div className="@min-[32rem]:hidden">
-            <Wakes trigger={trigger} />
+            <WakesSummary targets={trigger.targets} />
           </div>
         </div>
       ),
@@ -76,7 +74,7 @@ export function TriggersTable({
       id: "wakes",
       className: "w-52",
       header: t`Wakes`,
-      cell: (trigger) => <Wakes trigger={trigger} />,
+      cell: (trigger) => <WakesSummary targets={trigger.targets} />,
     },
     {
       id: "next",
@@ -149,35 +147,6 @@ export function TriggersTable({
       onSort={onSort}
       focusRef={tableRef}
     />
-  );
-}
-
-function Wakes({ trigger }: { trigger: TriggerDto }) {
-  const { t } = useLingui();
-  const [first] = trigger.targets;
-  if (first === undefined) return null;
-  const rest = trigger.targets.length - 1;
-  return (
-    <div className="flex min-w-0 items-start gap-1.5">
-      <Link
-        to="/agents/$agentId"
-        params={{ agentId: first.agentId }}
-        className="min-w-0 rounded-sm underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
-      >
-        <AgentNameById agentId={first.agentId} stacked />
-      </Link>
-      {rest === 0 ? null : (
-        <span className="shrink-0 leading-tight text-muted-foreground tabular-nums">
-          <span aria-hidden>+{rest}</span>
-          <span className="sr-only">
-            {t`${plural(rest, {
-              one: "and # more agent",
-              other: "and # more agents",
-            })}`}
-          </span>
-        </span>
-      )}
-    </div>
   );
 }
 

@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { agentTable } from "@/server/database/agent.schema";
 import { triggerSecretTable } from "@/server/database/secret.schema";
+import { triggerRunTable } from "@/server/database/trigger.schema";
 import { webhookRequestTable } from "@/server/database/webhook.schema";
 import type { DeskMessage, DeskService } from "@/server/services/DeskService";
 import {
@@ -179,6 +180,45 @@ describe("WebhookService", () => {
     const [stored] = await webhooks.requests(trigger.id, 5);
     expect(stored?.headers.map(([name]) => name)).not.toContain("cookie");
     expect(stored?.runStatus).toBe("delivered");
+  });
+
+  it("reports the outcome of the latest request, not of the last finished run", async () => {
+    const { triggers, trigger } = await newWebhook();
+    const { database } = getContainer().cradle;
+    const status = async () =>
+      (await triggers.get(trigger.id))._unsafeUnwrap().webhook
+        ?.lastRequestStatus;
+    expect(await status()).toBeNull();
+    const add = async (receivedAt: string) => {
+      const id = randomUUID();
+      await database.insert(webhookRequestTable).values({
+        id,
+        triggerId: trigger.id,
+        receivedAt: new Date(receivedAt),
+        method: "POST",
+        query: "",
+        headers: [],
+        body: Buffer.from("hello"),
+        bodySize: 5,
+      });
+      return id;
+    };
+    const finish = (id: string, result: "failed" | "delivered") =>
+      database.insert(triggerRunTable).values({
+        id: randomUUID(),
+        triggerId: trigger.id,
+        runKey: `webhook:${id}`,
+        status: result,
+        event: {},
+        messages: [],
+        log: [],
+      });
+    const first = await add("2026-01-01T00:00:00Z");
+    const second = await add("2026-01-01T00:00:01Z");
+    expect(await status()).toBeNull();
+    await finish(second, "delivered");
+    await finish(first, "failed");
+    expect(await status()).toBe("delivered");
   });
 
   it("returns the handler's response, for challenges", async () => {

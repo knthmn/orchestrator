@@ -13,6 +13,7 @@ const fake = vi.hoisted(() => ({
   navigate: vi.fn(),
   client: {
     integrations: { list: vi.fn() },
+    triggers: { list: vi.fn(() => Promise.resolve({ triggers: [] })) },
     oauth: {
       apps: vi.fn(),
       createApp: vi.fn(),

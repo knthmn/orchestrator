@@ -108,6 +108,7 @@ export const WebhookDto = z.object({
   maxRequestsPerHour: z.number(),
   requestCount: z.number(),
   lastRequestAt: z.date().nullable(),
+  lastRequestStatus: z.lazy(() => TriggerRunStatus).nullable(),
 });
 export type WebhookDto = z.infer<typeof WebhookDto>;
 

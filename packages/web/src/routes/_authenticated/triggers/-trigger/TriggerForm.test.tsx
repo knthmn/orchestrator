@@ -189,6 +189,7 @@ function webhookDto(
       maxRequestsPerHour: 60,
       requestCount: 0,
       lastRequestAt: null,
+      lastRequestStatus: null,
       ...overrides,
     },
     ...trigger,

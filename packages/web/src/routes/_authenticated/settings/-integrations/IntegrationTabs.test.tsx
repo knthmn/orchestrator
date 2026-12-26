@@ -10,6 +10,7 @@ const fake = vi.hoisted(() => ({
   client: {
     integrations: { list: vi.fn() },
     oauth: { apps: vi.fn() },
+    triggers: { list: vi.fn() },
   },
 }));
 vi.mock("@/lib/orpc", () => ({
@@ -24,6 +25,7 @@ const { IntegrationTabs } = await import("./IntegrationTabs");
 
 beforeEach(() => {
   fake.client.oauth.apps.mockResolvedValue({ apps: [app] });
+  fake.client.triggers.list.mockResolvedValue({ triggers: [] });
 });
 
 const app = { id: "app", credentialsRejectedAt: null, push: null };
@@ -143,4 +145,44 @@ it("keeps OAuth apps quiet once a push is accepted again", async () => {
   expect(
     await screen.findByRole("link", { name: "OAuth apps 1" }),
   ).toBeVisible();
+});
+
+const webhook = {
+  kind: "webhook",
+  failing: false,
+  paused: false,
+  webhook: { signingState: "set" },
+};
+
+it.each([
+  ["a failing webhook", { failing: true }, "Webhooks 1 Needs attention"],
+  [
+    "a missing signing key",
+    { webhook: { signingState: "missing" } },
+    "Webhooks 1 Needs attention",
+  ],
+  [
+    "a paused webhook that was failing",
+    { failing: true, paused: true },
+    "Webhooks 1 Needs attention",
+  ],
+  ["a paused webhook", { paused: true }, "Webhooks 1"],
+  ["a working webhook", {}, "Webhooks 1"],
+])("shows the Webhooks tab for %s", async (_name, changes, name) => {
+  fake.client.triggers.list.mockResolvedValue({
+    triggers: [
+      { ...webhook, ...changes },
+      { ...webhook, kind: "schedule", failing: true, webhook: null },
+    ],
+  });
+  show([working]);
+  expect(await screen.findByRole("link", { name })).toHaveAttribute(
+    "href",
+    "/settings/integrations/webhooks",
+  );
+});
+
+it("keeps the Webhooks tab when there are none", async () => {
+  show([working]);
+  expect(await screen.findByRole("link", { name: "Webhooks 0" })).toBeVisible();
 });

@@ -107,6 +107,7 @@ const webhook = (
     maxRequestsPerHour: 60,
     requestCount: 1,
     lastRequestAt: null,
+    lastRequestStatus: null,
     ...overrides,
   },
 });
@@ -167,7 +168,12 @@ describe("Trigger page", () => {
 
   it.each([
     ["schedule", {}, "Delete trigger", "/triggers"],
-    ["webhook", webhook({}), "Delete webhook", "/settings/integrations"],
+    [
+      "webhook",
+      webhook({}),
+      "Delete webhook",
+      "/settings/integrations/webhooks",
+    ],
   ])(
     "returns to the list that holds a %s after deleting it",
     async (_kind, overrides, label, destination) => {
