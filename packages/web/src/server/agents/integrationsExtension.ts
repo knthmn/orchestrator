@@ -225,9 +225,9 @@ const commandDescriptions = {
   git: "Run Git with literal args in the required agent-machine cwd. Pass repository as owner/repo for HTTPS credentials; the checkout or remote selects the actual destination. Returns exitCode, stdout and stderr.",
   notion:
     'Supports pages get PAGE_ID and api v1/... with -X METHOD and -d inline JSON. Example: ["api","v1/search","-X","POST","-d","{}"].',
-  glab: "Run glab with literal args in your machine against GitLab.com. Optionally pass repository as group/project to set GITLAB_REPO, and cwd. Returns exitCode, stdout and stderr.",
+  glab: "Run glab with literal args in your machine against the connection's GitLab instance. Optionally pass repository as group/project to set GITLAB_REPO, and cwd. Returns exitCode, stdout and stderr.",
   gitlab_git:
-    "Run Git with literal args in the required agent-machine cwd. HTTPS remotes on gitlab.com get the connection's credentials; the checkout or remote selects the actual destination. Returns exitCode, stdout and stderr.",
+    "Run Git with literal args in the required agent-machine cwd. HTTPS remotes on the connection's GitLab host get its credentials; the checkout or remote selects the actual destination. Returns exitCode, stdout and stderr.",
   plane:
     'Sends a Plane API v1 request to the connection\'s instance: api v1/... with optional -X METHOD and -d inline JSON. Paths are under /api/, such as v1/workspaces/SLUG/projects/PROJECT_ID/cycles/. Returns status and body. Example: ["api","v1/users/me/"].',
 };

@@ -360,6 +360,9 @@ function describeUsable(
   return [
     `Connection: ${connection.name} (${connection.id})`,
     `Service: ${deps.integrations.kind(connection.kind)?.name ?? connection.kind}`,
+    ...(connection.kind === "gitlab"
+      ? [`Host: ${deps.integrations.allowedHosts(connection).join(", ")}`]
+      : []),
     `Commands: ${connection.level === "command" ? "allowed" : "not allowed"}`,
     `Granted to: ${connection.via.map((via) => (via === "agent" ? "you" : "your scope")).join(" and ")}`,
   ].join("\n");

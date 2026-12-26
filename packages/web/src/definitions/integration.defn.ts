@@ -102,6 +102,7 @@ export const ConfigFieldDto = z.object({
   columns: z.array(ConfigColumnDto),
   maxRows: z.number(),
   rows: ConfigRows,
+  fixedUrl: z.object({ origin: z.string().nullable() }).nullable(),
 });
 export type ConfigFieldDto = z.infer<typeof ConfigFieldDto>;
 
@@ -229,7 +230,7 @@ export const IntegrationKindDto = z.object({
   name: z.string(),
   credentialDescription: z.string(),
   signingSecretDescription: z.string().nullable(),
-  configFields: z.array(ConfigFieldDto.omit({ rows: true })),
+  configFields: z.array(ConfigFieldDto.omit({ rows: true, fixedUrl: true })),
 });
 export type IntegrationKindDto = z.infer<typeof IntegrationKindDto>;
 

@@ -30,6 +30,8 @@ import { takeIdentityLinkResult } from "../-people/identityLinkResult";
 import { LinkAccountDialog } from "../-people/LinkAccountDialog";
 import { useLinkAccount } from "../-people/useLinkAccount";
 import {
+  accountHost,
+  accountLabel,
   accountName,
   personName,
   usePeopleLabels,
@@ -98,7 +100,7 @@ function PersonPage() {
           .flatMap((item) => item.accounts)
           .find((account) => isSame(account, ref));
         const name =
-          removed === undefined ? ref.externalUserId : accountName(removed);
+          removed === undefined ? ref.externalUserId : accountLabel(removed);
         await refresh();
         setRemoving((current) =>
           current !== undefined && isSame(current, ref) ? undefined : current,
@@ -150,7 +152,7 @@ function PersonPage() {
   const name = personName(person);
   const own = session.data?.user.id === person.id;
   const kindList = kinds.data.kinds;
-  const removingName = removing === undefined ? "" : accountName(removing);
+  const removingName = removing === undefined ? "" : accountLabel(removing);
   const linkedService =
     linkResult === undefined ? "" : labels.service(linkResult.kind, kindList);
   return (
@@ -250,7 +252,11 @@ function PersonPage() {
                           {accountName(account)}
                         </p>
                         <p className="truncate text-xs text-muted-foreground">
-                          {labels.service(account.kind, kindList)}
+                          {labels.service(
+                            account.kind,
+                            kindList,
+                            accountHost(account),
+                          )}
                         </p>
                         <p className="text-xs whitespace-normal text-muted-foreground @min-[32rem]:hidden">
                           {labels.linkedVia[account.source]},{" "}
@@ -282,7 +288,7 @@ function PersonPage() {
                     align: "end",
                     className: "w-24",
                     cell: (account) => {
-                      const label = accountName(account);
+                      const label = accountLabel(account);
                       const isRemoving =
                         remove.isPending && isSame(account, remove.variables);
                       return (

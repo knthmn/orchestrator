@@ -17,13 +17,30 @@ const PIPELINE_PAGES_MAX = 2;
 const PIPELINE_DETAILS_MAX = 2;
 const PIPELINES_SHOWN_MAX = 10;
 
-const API = `
-const API_URL = "https://gitlab.com/api/v4";
+export const GITLAB_DEFAULT_URL = "https://gitlab.com";
+
+const BASE = `
+function instanceOrigin(config) {
+  const row = config && config.instance && config.instance[0];
+  return row ? new URL(row.url).origin : "${GITLAB_DEFAULT_URL}";
+}
+
+function apiUrl(config) {
+  return instanceOrigin(config) + "/api/v4";
+}
+
+function userIdPrefix(config) {
+  const origin = instanceOrigin(config);
+  return origin === "${GITLAB_DEFAULT_URL}" ? "" : new URL(origin).host + "/";
+}
+`;
+
+const API = `${BASE}
 const PROJECT_ID = /^[1-9][0-9]*$/;
 const PROJECT_PATH = /^[A-Za-z0-9_.-]+(?:\\/[A-Za-z0-9_.-]+)+$/;
 
 async function request(ctx, method, path, body) {
-  const response = await fetch(API_URL + path, {
+  const response = await fetch(apiUrl(ctx.config) + path, {
     method,
     headers: {
       authorization: "Bearer " + ctx.credential,
@@ -76,7 +93,7 @@ function attribute(ctx, body) {
 }
 `;
 
-const HANDLER = `
+const HANDLER = `${BASE}
 const MAX_TEXT = ${String(TRIGGER_MESSAGE_MAX_LENGTH)};
 const TOLERANCE_SECONDS = 300;
 const SEEN_MAX = 500;
@@ -145,7 +162,7 @@ async function fingerprint(credential) {
 async function ownAccount(integration, key) {
   const cached = integration.state && integration.state.self;
   if (cached && cached.key === key) return cached;
-  const response = await fetch("https://gitlab.com/api/v4/user", {
+  const response = await fetch(apiUrl(integration.config) + "/user", {
     headers: { authorization: "Bearer " + integration.credential, accept: "application/json", "user-agent": "agent-orchestrator" },
   });
   if (!response.ok) {
@@ -226,7 +243,7 @@ async function pipelineSignals(body, integration) {
   const mrRef = /^refs\\/merge-requests\\/([1-9][0-9]*)\\/(?:head|merge|train)$/.exec(String(pipeline.ref || ""));
   if (mrRef) return [{ objectRef: body.project.id + "!" + mrRef[1] }];
   if (sha === undefined) return [];
-  const response = await fetch("https://gitlab.com/api/v4/projects/" + body.project.id + "/repository/commits/" + sha + "/merge_requests?state=opened&per_page=100", {
+  const response = await fetch(apiUrl(integration.config) + "/projects/" + body.project.id + "/repository/commits/" + sha + "/merge_requests?state=opened&per_page=100", {
     headers: { authorization: "Bearer " + integration.credential, accept: "application/json", "user-agent": "agent-orchestrator" },
   });
   if (!response.ok) return [];
@@ -283,7 +300,7 @@ async function handle(event, integration) {
   }
   const user = body.user || (body.user_id ? { id: body.user_id, username: body.user_username, name: body.user_name } : undefined);
   const externalUser = user ? {
-    id: String(user.id),
+    id: userIdPrefix(integration.config) + String(user.id),
     ...(user.username ? { handle: user.username } : {}),
     ...(user.name ? { displayName: user.name } : {}),
   } : undefined;
@@ -322,6 +339,28 @@ async function handle(event, integration) {
     state,
     response: ok,
   };
+}
+`;
+
+const RESOLVE = `${BASE}
+async function resolve(config, ctx) {
+  const row = (config.instance || [])[0];
+  if (!row) return { instance: [] };
+  const url = new URL(row.url).origin;
+  const reject = (message) => ({ error: { message, field: "instance", row: 0, column: "url" } });
+  let response;
+  try {
+    response = await fetch(url + "/api/v4/user", {
+      headers: { authorization: "Bearer " + ctx.credential, accept: "application/json", "user-agent": "agent-orchestrator" },
+    });
+  } catch (error) {
+    return reject("GitLab did not answer at " + url + ": " + error.message);
+  }
+  if (response.status === 401 || response.status === 403) return reject("The GitLab instance at " + url + " refused the token. Create the token on that instance.");
+  if (!response.ok) return reject("No GitLab API answered at " + url + " (status " + response.status + ").");
+  const user = await response.json().catch(() => undefined);
+  if (!user || !Number.isInteger(user.id) || typeof user.username !== "string") return reject("No GitLab API answered at " + url + ": the answer was not a GitLab user.");
+  return { instance: [{ values: { url }, labels: { url } }] };
 }
 `;
 
@@ -833,13 +872,41 @@ export const gitlabKind: IntegrationKind = {
   name: "GitLab",
   credential: {
     description:
-      "Use a GitLab.com project, group or personal access token with the api scope, which also allows Git push. Command access is granted separately.",
+      "Use a project, group or personal access token of the GitLab instance with the api scope, which also allows Git push. Command access is granted separately.",
   },
   signingSecret: {
     description:
       "Signing token of the GitLab project webhook (whsec_…). Enable merge request, comment and pipeline events.",
   },
-  allowedHosts: ["gitlab.com"],
+  allowedHosts: [],
+  hostSetting: {
+    field: "instance",
+    column: "url",
+    cloudHost: "gitlab.com",
+    defaultUrl: GITLAB_DEFAULT_URL,
+    originOnly: true,
+    fixed: true,
+  },
+  config: {
+    fields: [
+      {
+        name: "instance",
+        label: "Instance",
+        description:
+          "A self-managed GitLab instance. Leave empty for GitLab.com.",
+        columns: [
+          {
+            name: "url",
+            label: "Instance URL",
+            description:
+              "The https address of the instance, such as https://gitlab.example.com, on port 443 with no path. It can't be changed after the connection is created.",
+          },
+        ],
+        maxRows: 1,
+      },
+    ],
+    source: RESOLVE,
+  },
   cli: glabCli,
   accountSource: `${API}
 async function account(_input, ctx) {
@@ -848,8 +915,10 @@ async function account(_input, ctx) {
 `,
   emailSource: `${API}
 async function lookup(user, ctx) {
-  if (!PROJECT_ID.test(user.id)) return null;
-  const data = await api(ctx, "GET", "/users/" + user.id);
+  const prefix = userIdPrefix(ctx.config);
+  const id = user.id.startsWith(prefix) ? user.id.slice(prefix.length) : "";
+  if (!PROJECT_ID.test(id)) throw new Error("The user ID does not belong to this connection's GitLab instance.");
+  const data = await api(ctx, "GET", "/users/" + id);
   if (data === null || typeof data !== "object") throw new Error("GitLab returned no user.");
   const email = data.public_email;
   return typeof email === "string" && email !== "" ? email : null;

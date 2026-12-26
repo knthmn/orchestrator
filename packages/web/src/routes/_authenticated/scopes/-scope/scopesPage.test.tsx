@@ -487,6 +487,79 @@ describe("ScopesPage", () => {
     ).toHaveAttribute("href", `/agents/${dev.id}`);
   });
 
+  it("links GitLab projects on the connection's own instance", async () => {
+    const instance = {
+      name: "instance",
+      label: "Instance",
+      description: "",
+      columns: [],
+      maxRows: 1,
+    };
+    const own = {
+      ...notion,
+      id: "00000000-0000-4000-8000-0000000000a1",
+      kind: "gitlab",
+      configFields: [
+        {
+          ...instance,
+          rows: [
+            {
+              values: { url: "https://gitlab.example.com" },
+              labels: { url: "https://gitlab.example.com" },
+            },
+          ],
+          fixedUrl: { origin: "https://gitlab.example.com" },
+        },
+      ],
+    };
+    const hosted = {
+      ...notion,
+      id: "00000000-0000-4000-8000-0000000000a2",
+      kind: "gitlab",
+      configFields: [
+        { ...instance, rows: [], fixedUrl: { origin: "https://gitlab.com" } },
+      ],
+    };
+    const invalid = {
+      ...notion,
+      id: "00000000-0000-4000-8000-0000000000a3",
+      kind: "gitlab",
+      configFields: [{ ...instance, rows: [], fixedUrl: { origin: null } }],
+    };
+    fake.client.integrations.list.mockResolvedValue({
+      integrations: [own, hosted, invalid],
+    });
+    fake.client.scopes.ownedObjects.mockResolvedValue({
+      objects: [own, hosted, invalid].map((item, index) => ({
+        integrationId: item.id,
+        kind: "gitlab",
+        objectRef: String(index + 7),
+        agentId: dev.id,
+        ownedAt: new Date(0),
+      })),
+      totals: [
+        { integrationId: own.id, total: 1 },
+        { integrationId: hosted.id, total: 1 },
+        { integrationId: invalid.id, total: 1 },
+      ],
+    });
+    renderPage("team");
+    const objects = await screen.findByRole("region", {
+      name: /Linked objects/,
+    });
+    expect(
+      await within(objects).findByRole("link", { name: "7" }),
+    ).toHaveAttribute("href", "https://gitlab.example.com/projects/7");
+    expect(within(objects).getByRole("link", { name: "8" })).toHaveAttribute(
+      "href",
+      "https://gitlab.com/projects/8",
+    );
+    expect(within(objects).getByText("9")).toBeInTheDocument();
+    expect(
+      within(objects).queryByRole("link", { name: "9" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("shows the first five agents and expands without losing their pools", async () => {
     const members = Array.from({ length: 7 }, (_, i) =>
       agent(i + 10, `Worker ${String(i)}`, team.id),

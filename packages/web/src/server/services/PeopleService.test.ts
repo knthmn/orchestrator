@@ -168,6 +168,34 @@ describe("PeopleService", () => {
       ).toEqual({ type: "NOT_SUGGESTED" });
   });
 
+  it("keeps equal GitLab user IDs on two instances apart", async () => {
+    const { people } = getContainer().cradle;
+    const gitlab = await connection("gitlab");
+    await gitlab.event("7", DAY_MS);
+    await gitlab.event("gitlab.example.com/7", 2 * DAY_MS);
+    (
+      await people.linkSuggested("ann", { kind: "gitlab", externalUserId: "7" })
+    )._unsafeUnwrap();
+    expect((await people.suggestions("gitlab")).map(({ id }) => id)).toEqual([
+      "gitlab.example.com/7",
+    ]);
+    (
+      await people.linkSuggested("bob", {
+        kind: "gitlab",
+        externalUserId: "gitlab.example.com/7",
+      })
+    )._unsafeUnwrap();
+    expect(
+      (await people.list()).map(({ id, accounts }) => [
+        id,
+        accounts.map((account) => account.externalUserId),
+      ]),
+    ).toEqual([
+      ["ann", ["7"]],
+      ["bob", ["gitlab.example.com/7"]],
+    ]);
+  });
+
   it("keeps the shown name of a sender without a handle", async () => {
     const { people } = getContainer().cradle;
     const notion = await connection("notion");

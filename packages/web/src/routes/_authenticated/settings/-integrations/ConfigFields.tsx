@@ -18,7 +18,7 @@ import type {
   ConfigInput,
 } from "@/definitions/integration.defn";
 
-export type ConfigField = Omit<ConfigFieldDto, "rows">;
+export type ConfigField = Omit<ConfigFieldDto, "rows" | "fixedUrl">;
 
 export type ConfigRow = {
   key: string;

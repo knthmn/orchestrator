@@ -171,7 +171,7 @@ export function CredentialFields({
               : kind === "notion"
                 ? t`Access follows the capabilities and pages shared in Notion.`
                 : kind === "gitlab"
-                  ? t`Use a GitLab.com project, group or personal token with the api scope and an expiry.`
+                  ? t`Use a project, group or personal token of the GitLab instance with the api scope and an expiry.`
                   : kind === "plane"
                     ? t`Create it as a dedicated Plane member. Agent actions appear as that member.`
                     : undefined

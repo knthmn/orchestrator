@@ -64,20 +64,28 @@ describe("email lookup", () => {
   });
 
   it("reads the public email of a GitLab user by numeric ID", async () => {
-    const { outcome, urls } = await lookup(gitlabKind, "7", () =>
-      Response.json({ username: "ann", public_email: "ann@example.test" }),
+    const { outcome, urls } = await lookup(
+      gitlabKind,
+      "7",
+      () =>
+        Response.json({ username: "ann", public_email: "ann@example.test" }),
+      { hosts: ["gitlab.com"] },
     );
     expect(outcome).toMatchObject({
       type: "ok",
       value: { result: "ann@example.test" },
     });
     expect(urls).toEqual(["https://gitlab.com/api/v4/users/7"]);
-    const hidden = await lookup(gitlabKind, "7", () =>
-      Response.json({
-        username: "ann",
-        public_email: "",
-        email: "ann@example.test",
-      }),
+    const hidden = await lookup(
+      gitlabKind,
+      "7",
+      () =>
+        Response.json({
+          username: "ann",
+          public_email: "",
+          email: "ann@example.test",
+        }),
+      { hosts: ["gitlab.com"] },
     );
     expect(hidden.outcome).toMatchObject({
       type: "ok",
@@ -87,8 +95,43 @@ describe("email lookup", () => {
       gitlabKind,
       "7",
       () => new Response("<html>busy</html>"),
+      { hosts: ["gitlab.com"] },
     );
     expect(broken.outcome).toMatchObject({ type: "error" });
+  });
+
+  it("asks a self-hosted GitLab instance only about its own users", async () => {
+    const answer = () => Response.json({ public_email: "ann@example.test" });
+    const selfHosted = {
+      config: { instance: [{ url: "https://gitlab.example.com" }] },
+      hosts: ["gitlab.example.com"],
+    };
+    const own = await lookup(
+      gitlabKind,
+      "gitlab.example.com/7",
+      answer,
+      selfHosted,
+    );
+    expect(own.outcome).toMatchObject({
+      type: "ok",
+      value: { result: "ann@example.test" },
+    });
+    expect(own.urls).toEqual(["https://gitlab.example.com/api/v4/users/7"]);
+
+    const foreignIds: [string, Parameters<typeof lookup>[3]][] = [
+      ["7", selfHosted],
+      ["gitlab.example.org/7", selfHosted],
+      ["gitlab.example.com/7/emails", selfHosted],
+      ["gitlab.example.com/7", { hosts: ["gitlab.com"] }],
+    ];
+    for (const [id, options] of foreignIds) {
+      const foreign = await lookup(gitlabKind, id, answer, options);
+      expect(foreign.outcome).toMatchObject({
+        type: "error",
+        message: expect.stringContaining("does not belong") as unknown,
+      });
+      expect(foreign.urls).toEqual([]);
+    }
   });
 
   it("reads a Notion person's email and fails without the capability", async () => {

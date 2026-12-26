@@ -77,7 +77,7 @@ A person trigger with a handler can hold private secrets: values that belong to 
 
 - Handlers run in a QuickJS WebAssembly sandbox in the server.
 - **Limits:** 1 second of CPU, 30 seconds in total, 64 MB of memory.
-- **fetch:** HTTPS to the trigger's allowed hosts only, at most 20 requests of up to 5 MB each. Redirects are checked. For optional reads, `fetch(url, { bestEffort: true })` limits the request to 1.5 seconds and 256 KB and reserves time for the handler to return after a failure.
+- **fetch:** HTTPS to the trigger's allowed hosts only, at most 20 requests of up to 5 MB each. Redirects are checked, and one to another port drops the `Authorization` header. For optional reads, `fetch(url, { bestEffort: true })` limits the request to 1.5 seconds and 256 KB and reserves time for the handler to return after a failure.
 - **Allowed hosts** are public host names. IP addresses, `localhost` and internal names are refused. A request to a name that resolves to a private, loopback or link-local address fails.
 - **Other globals:** `crypto.subtle`, `TextEncoder`, `TextDecoder`, `URL`, `URLSearchParams`, `Headers` and `console.log`.
 - No files and no timers.

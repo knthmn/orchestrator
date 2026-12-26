@@ -26,8 +26,12 @@ import {
 import { deskMessageTable } from "@/server/database/message.schema";
 import { scopeTable } from "@/server/database/scope.schema";
 import { secretTable } from "@/server/database/secret.schema";
-import { triggerTable } from "@/server/database/trigger.schema";
+import {
+  triggerRunTable,
+  triggerTable,
+} from "@/server/database/trigger.schema";
 import { githubKind } from "@/server/integrations/github";
+import { gitlabKind } from "@/server/integrations/gitlab";
 import type { IntegrationKind } from "@/server/integrations/kinds";
 import { notionKind } from "@/server/integrations/notionKind";
 import { planeKind } from "@/server/integrations/plane";
@@ -1046,6 +1050,50 @@ describe("IntegrationService", () => {
     expect(await account()).toBeNull();
   });
 
+  it("reads missing GitLab accounts only from each connection's own instance", async () => {
+    const cradle = newProcess([gitlabKind]);
+    const sent: [string, string | null][] = [];
+    let status = 503;
+    cradle.integrations.fetch = (input, init) => {
+      const request = new Request(input, init);
+      sent.push([request.url, request.headers.get("authorization")]);
+      return Promise.resolve(
+        Response.json({ id: 1, username: "bot" }, { status }),
+      );
+    };
+    (
+      await cradle.integrations.create({
+        kind: "gitlab",
+        name: "Hosted",
+        credentialValue: "glpat-hosted",
+      })
+    )._unsafeUnwrap();
+    status = 200;
+    const own = (
+      await cradle.integrations.create({
+        kind: "gitlab",
+        name: "Own",
+        credentialValue: "glpat-own",
+        config: { instance: [{ url: "https://gitlab.example.com" }] },
+      })
+    )._unsafeUnwrap();
+    await cradle.database
+      .update(integrationTable)
+      .set({ connectedAccount: null })
+      .where(eq(integrationTable.id, own.id));
+    sent.length = 0;
+
+    await cradle.integrations.readMissingAccounts();
+
+    expect(sent).toHaveLength(2);
+    expect(sent).toEqual(
+      expect.arrayContaining([
+        ["https://gitlab.com/api/v4/user", "Bearer glpat-hosted"],
+        ["https://gitlab.example.com/api/v4/user", "Bearer glpat-own"],
+      ]),
+    );
+  });
+
   it("does not upload to Notion if the credential is removed while preparing an image", async () => {
     const cradle = newProcess([notionKind]);
     const { team, dev } = await setup(cradle);
@@ -1498,6 +1546,87 @@ describe("IntegrationService", () => {
       "thread-2",
       "post-1",
     ]);
+  });
+
+  it("matches equal GitLab user IDs on two instances to separate people", async () => {
+    const cradle = newProcess([gitlabKind]);
+    const { root } = await setup(cradle);
+    const now = new Date();
+    await cradle.database.insert(userTable).values(
+      ["ann", "bea"].map((name) => ({
+        id: `gitlab-${name}`,
+        name,
+        email: `${name}@gitlab.example.test`,
+        emailVerified: true,
+        createdAt: now,
+        updatedAt: now,
+      })),
+    );
+    const requests: string[] = [];
+    cradle.integrations.fetch = vi.fn(
+      (input: string | URL | Request, init?: RequestInit) => {
+        const request = new Request(input, init);
+        const { host, pathname } = new URL(request.url);
+        if (pathname === "/api/v4/user")
+          return Promise.resolve(Response.json({ id: 1, username: "bot" }));
+        requests.push(
+          `${host}${pathname} ${request.headers.get("authorization") ?? ""}`,
+        );
+        return Promise.resolve(
+          Response.json({
+            public_email: `${host === "gitlab.com" ? "ann" : "bea"}@gitlab.example.test`,
+          }),
+        );
+      },
+    );
+    const route = async (
+      credentialValue: string,
+      config: IntegrationInput["config"],
+      id: string,
+    ) => {
+      const { id: integrationId } = (
+        await connected(cradle, root.id, {
+          kind: "gitlab",
+          name: credentialValue,
+          credentialValue,
+          config,
+        })
+      )._unsafeUnwrap();
+      const [row] = await cradle.database
+        .select()
+        .from(integrationTable)
+        .where(eq(integrationTable.id, integrationId));
+      if (row === undefined) throw new Error("The connection is missing.");
+      const [routed] = await cradle.integrations.route(row, [
+        { externalUser: { id }, objectRef: "1!2", kind: "comment", text: "hi" },
+      ]);
+      return routed?.lookup;
+    };
+
+    expect(await route("glpat-com", {}, "7")).toMatchObject({
+      type: "linked",
+      name: "ann (ann@gitlab.example.test)",
+    });
+    expect(
+      await route(
+        "glpat-self",
+        { instance: [{ url: "https://gitlab.example.com" }] },
+        "gitlab.example.com/7",
+      ),
+    ).toMatchObject({ type: "linked", name: "bea (bea@gitlab.example.test)" });
+    expect(requests).toEqual([
+      "gitlab.com/api/v4/users/7 Bearer glpat-com",
+      "gitlab.example.com/api/v4/users/7 Bearer glpat-self",
+    ]);
+    const linked = await cradle.integrations.identities();
+    expect(
+      new Map(linked.map((row) => [row.externalUserId, row.user.id])),
+    ).toEqual(
+      new Map([
+        ["7", "gitlab-ann"],
+        ["gitlab.example.com/7", "gitlab-bea"],
+      ]),
+    );
   });
 
   it("links unlisted senders by the email the service returns", async () => {
@@ -3151,5 +3280,379 @@ describe("IntegrationService", () => {
     expect(calls).toEqual([
       { url: "https://plane.example.com/api/v1/users/me/", key: "plane-token" },
     ]);
+  });
+
+  it("moves a Plane connection to another instance with a new token", async () => {
+    const cradle = newProcess([planeKind]);
+    const { team } = await setup(cradle);
+    const calls: string[] = [];
+    cradle.integrations.fetch = vi.fn((input: string | URL | Request) => {
+      const url = input instanceof Request ? input.url : input.toString();
+      calls.push(url);
+      return Promise.resolve(
+        url.endsWith("/users/me/")
+          ? Response.json({ id: "me" })
+          : Response.json({ results: [] }),
+      );
+    });
+    const connection = (
+      await connected(cradle, team.id, {
+        kind: "plane",
+        credentialValue: "plane-token",
+        config: {
+          workspace: [{ url: "https://plane.example.com", slug: "acme" }],
+        },
+      })
+    )._unsafeUnwrap();
+    calls.length = 0;
+
+    const moved = (
+      await cradle.integrations.update(connection.id, {
+        credentialValue: "plane-token-2",
+        config: {
+          workspace: [{ url: "https://other.example.com", slug: "acme" }],
+        },
+      })
+    )._unsafeUnwrap();
+
+    expect(cradle.integrations.allowedHosts(moved)).toEqual([
+      "other.example.com",
+    ]);
+    expect(new Set(calls.map((url) => new URL(url).hostname))).toEqual(
+      new Set(["other.example.com"]),
+    );
+    const [listed] = await cradle.integrations.list("https://app.test");
+    expect(listed?.configFields).toMatchObject([
+      { name: "workspace", fixedUrl: null },
+    ]);
+  });
+
+  it("removes the token of a self-managed GitLab connection", async () => {
+    const cradle = newProcess([gitlabKind]);
+    const { team } = await setup(cradle);
+    cradle.integrations.fetch = vi.fn(() =>
+      Promise.resolve(Response.json({ id: 1, username: "bot" })),
+    );
+    const own = (
+      await connected(cradle, team.id, {
+        kind: "gitlab",
+        credentialValue: "glpat-own",
+        config: { instance: [{ url: "https://gitlab.example.com" }] },
+      })
+    )._unsafeUnwrap();
+
+    const updated = (
+      await cradle.integrations.update(own.id, { credentialValue: null })
+    )._unsafeUnwrap();
+
+    expect(updated.credentialCiphertext).toBeNull();
+    expect(cradle.integrations.allowedHosts(updated)).toEqual([
+      "gitlab.example.com",
+    ]);
+  });
+
+  it.each([
+    { shape: "unreadable", malformed: { instance: "damaged.example.com" } },
+    {
+      shape: "invalid",
+      malformed: {
+        instance: [
+          {
+            values: { url: "http://damaged.example.com" },
+            labels: { url: "http://damaged.example.com" },
+          },
+        ],
+      },
+    },
+  ])(
+    "never moves a GitLab connection with an $shape stored instance to GitLab.com",
+    async ({ malformed }) => {
+      const cradle = newProcess([gitlabKind]);
+      const { team, dev } = await setup(cradle);
+      const gitlab = vi.fn(() =>
+        Promise.resolve(Response.json({ id: 1, username: "bot" })),
+      );
+      cradle.integrations.fetch = gitlab;
+      cradle.triggers.fetch = gitlab;
+      const connection = (
+        await connected(cradle, team.id, {
+          kind: "gitlab",
+          credentialValue: "glpat-own",
+          signingSecretValue: `whsec_${Buffer.from("synthetic-signing-key").toString("base64")}`,
+          config: { instance: [{ url: "https://gitlab.example.com" }] },
+        })
+      )._unsafeUnwrap();
+      await cradle.integrations.setEventAgent(connection.id, dev.id);
+      await identify(cradle, "7", "gitlab");
+      const [dto] = await cradle.integrations.list("https://app.test");
+      const comment = async (id: string) => {
+        const body = new TextEncoder().encode(
+          JSON.stringify({
+            object_kind: "note",
+            user: { id: 7, username: "sender", name: "Sender" },
+            project: { id: 42, path_with_namespace: "acme/widgets" },
+            object_attributes: {
+              noteable_type: "MergeRequest",
+              note: "Looks off",
+              url: "https://gitlab.example.com/n/1",
+              action: "create",
+            },
+            merge_request: { iid: 4 },
+          }),
+        );
+        const timestamp = String(Math.floor(Date.now() / 1000));
+        const mac = createHmac("sha256", "synthetic-signing-key")
+          .update(`${id}.${timestamp}.`)
+          .update(body)
+          .digest("base64");
+        await cradle.webhooks.receive({
+          token: dto?.handlers[0]?.webhookUrl?.split("/").at(-1) ?? "",
+          method: "POST",
+          query: "",
+          headers: [
+            ["content-type", "application/json"],
+            ["webhook-id", id],
+            ["webhook-timestamp", timestamp],
+            ["webhook-signature", `v1,${mac}`],
+          ],
+          contentLength: body.byteLength,
+          body: new Response(body).body,
+        });
+        return (
+          await cradle.integrationEvents.latest(connection.id)
+        )._unsafeUnwrap();
+      };
+      expect(await comment("before")).toMatchObject({
+        outcome: "skipped",
+        sender: { id: "gitlab.example.com/7" },
+      });
+      await cradle.database
+        .update(integrationTable)
+        .set({ config: malformed })
+        .where(eq(integrationTable.id, connection.id));
+      gitlab.mockClear();
+
+      const listed = await cradle.integrations.list("https://app.test");
+      expect(listed[0]?.serviceHost).toBeNull();
+      expect(listed[0]?.configFields).toMatchObject([
+        { name: "instance", rows: [], fixedUrl: { origin: null } },
+      ]);
+      expect(JSON.stringify(listed)).not.toContain("damaged.example.com");
+
+      const refused =
+        "The stored service URL is not valid. Create a new connection.";
+      const event = await comment("after");
+      const runs = await cradle.database.select().from(triggerRunTable);
+      expect(event).toMatchObject({ outcome: "failed", sender: null });
+      expect(runs.map((run) => run.error)).toContain(refused);
+      expect(JSON.stringify([event, runs])).not.toContain(
+        "damaged.example.com",
+      );
+      expect(
+        (
+          await cradle.integrations.callTool(
+            dev,
+            "gitlab",
+            "get_merge_request",
+            { project: "42", iid: 4 },
+          )
+        )._unsafeUnwrapErr(),
+      ).toBe(refused);
+
+      for (const changes of [
+        { config: {} },
+        { credentialValue: "glpat-new" },
+        { credentialValue: "glpat-new", config: {} },
+        { config: { instance: [] } },
+        {
+          credentialValue: "glpat-new",
+          config: { instance: [{ url: "https://gitlab.com" }] },
+        },
+      ]) {
+        expect(
+          (
+            await cradle.integrations.update(connection.id, changes)
+          )._unsafeUnwrapErr(),
+        ).toMatchObject({
+          type: "CONFIG_INVALID",
+          data: { field: "instance" },
+        });
+      }
+      for (const changes of [{ name: "Renamed" }, { credentialValue: null }]) {
+        const updated = (
+          await cradle.integrations.update(connection.id, changes)
+        )._unsafeUnwrap();
+        expect(updated.config).toEqual(malformed);
+        expect(cradle.integrations.allowedHosts(updated)).toEqual([]);
+      }
+      expect(gitlab).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    {
+      from: "GitLab.com",
+      before: [],
+      origin: "https://gitlab.com",
+      same: [{ url: "https://gitlab.com" }],
+      changed: [[{ url: "https://gitlab.example.com" }]],
+    },
+    {
+      from: "a self-managed instance",
+      before: [{ url: "https://gitlab.example.com" }],
+      origin: "https://gitlab.example.com",
+      same: [{ url: "https://GitLab.Example.com/" }],
+      changed: [
+        [],
+        [{ url: "https://gitlab.com" }],
+        [{ url: "https://other.example.com" }],
+        [{ url: "https://gitlab.example.com:8443" }],
+      ],
+    },
+  ])(
+    "keeps a GitLab connection on $from",
+    async ({ before, origin, same, changed }) => {
+      const cradle = newProcess([gitlabKind]);
+      const { team } = await setup(cradle);
+      const calls: string[] = [];
+      cradle.integrations.fetch = vi.fn((input: string | URL | Request) => {
+        calls.push(input instanceof Request ? input.url : input.toString());
+        return Promise.resolve(Response.json({ id: 1, username: "bot" }));
+      });
+      const connection = (
+        await connected(cradle, team.id, {
+          kind: "gitlab",
+          credentialValue: "glpat-first",
+          signingSecretValue: "whsec_Zmlyc3Q=",
+          config: { instance: before },
+        })
+      )._unsafeUnwrap();
+      const stored = async () => {
+        const [row] = await cradle.database
+          .select()
+          .from(integrationTable)
+          .where(eq(integrationTable.id, connection.id));
+        return row;
+      };
+      const saved = await stored();
+      calls.length = 0;
+
+      for (const instance of changed) {
+        for (const secrets of [
+          {},
+          {
+            name: "Renamed",
+            credentialValue: "glpat-second",
+            signingSecretValue: "whsec_c2Vjb25k",
+          },
+        ]) {
+          expect(
+            (
+              await cradle.integrations.update(connection.id, {
+                ...secrets,
+                config: { instance },
+              })
+            )._unsafeUnwrapErr(),
+          ).toMatchObject({
+            type: "CONFIG_INVALID",
+            data: {
+              field: "instance",
+              message:
+                "The service URL can't be changed after the connection is created. Create a new connection for another address.",
+            },
+          });
+        }
+      }
+      expect(calls).toEqual([]);
+      expect(await stored()).toEqual(saved);
+
+      for (const config of [undefined, {}, { instance: same }]) {
+        const updated = (
+          await cradle.integrations.update(connection.id, {
+            credentialValue: "glpat-second",
+            ...(config === undefined ? {} : { config }),
+          })
+        )._unsafeUnwrap();
+        expect(cradle.integrations.allowedHosts(updated)).toEqual([
+          new URL(origin).hostname,
+        ]);
+      }
+      expect(new Set(calls)).toEqual(new Set([`${origin}/api/v4/user`]));
+      const [listed] = await cradle.integrations.list("https://app.test");
+      expect(listed?.configFields).toMatchObject([
+        { name: "instance", fixedUrl: { origin } },
+      ]);
+    },
+  );
+
+  it("binds a GitLab token to its instance, gitlab.com by default", async () => {
+    const cradle = newProcess([gitlabKind]);
+    const { team } = await setup(cradle);
+    const calls: string[] = [];
+    const gitlab = vi.fn((input: string | URL | Request) => {
+      calls.push(input instanceof Request ? input.url : input.toString());
+      return Promise.resolve(Response.json({ id: 1, username: "bot" }));
+    });
+    cradle.integrations.fetch = gitlab;
+    const hosted = (
+      await connected(cradle, team.id, {
+        kind: "gitlab",
+        credentialValue: "glpat-hosted",
+      })
+    )._unsafeUnwrap();
+    expect(cradle.integrations.allowedHosts(hosted)).toEqual(["gitlab.com"]);
+    expect(calls).toEqual(["https://gitlab.com/api/v4/user"]);
+    calls.length = 0;
+    expect(
+      (
+        await cradle.integrations.update(hosted.id, {
+          config: { instance: [{ url: "https://gitlab.example.com" }] },
+        })
+      )._unsafeUnwrapErr(),
+    ).toMatchObject({
+      type: "CONFIG_INVALID",
+      data: { field: "instance", column: "url" },
+    });
+    expect(calls).toEqual([]);
+    const own = (
+      await connected(cradle, team.id, {
+        kind: "gitlab",
+        name: "Own GitLab",
+        credentialValue: "glpat-own",
+        config: { instance: [{ url: "https://gitlab.example.com" }] },
+      })
+    )._unsafeUnwrap();
+    expect(new Set(calls)).toEqual(
+      new Set(["https://gitlab.example.com/api/v4/user"]),
+    );
+    expect(
+      (await cradle.integrations.list("https://app.test")).map((item) => [
+        item.name,
+        item.serviceHost,
+      ]),
+    ).toEqual(
+      expect.arrayContaining([
+        [hosted.name, null],
+        [own.name, "gitlab.example.com"],
+      ]),
+    );
+    expect(cradle.integrations.allowedHosts(own)).toEqual([
+      "gitlab.example.com",
+    ]);
+    expect(
+      (
+        await cradle.integrations.update(own.id, { config: { instance: [] } })
+      )._unsafeUnwrapErr(),
+    ).toMatchObject({ type: "CONFIG_INVALID", data: { field: "instance" } });
+    expect(
+      (
+        await connected(cradle, team.id, {
+          kind: "gitlab",
+          name: "Sub-path GitLab",
+          credentialValue: "glpat-sub",
+          config: { instance: [{ url: "https://example.com/gitlab" }] },
+        })
+      )._unsafeUnwrapErr(),
+    ).toMatchObject({ type: "CONFIG_INVALID", data: { field: "instance" } });
   });
 });

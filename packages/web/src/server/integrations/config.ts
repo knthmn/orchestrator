@@ -176,16 +176,30 @@ export function configValues(config: StoredConfig): ConfigRows {
   );
 }
 
+function settingUrl(
+  kind: IntegrationKind,
+  rows: ConfigRows,
+): string | undefined {
+  const setting = kind.hostSetting;
+  if (setting === undefined) return undefined;
+  const entries = rows[setting.field];
+  return entries?.length === 0
+    ? setting.defaultUrl
+    : entries?.[0]?.[setting.column];
+}
+
 export function settingHost(
   kind: IntegrationKind,
   rows: ConfigRows,
 ): Result<string | undefined, ConfigProblem> {
   const setting = kind.hostSetting;
   if (setting === undefined) return ok(undefined);
-  const value = rows[setting.field]?.[0]?.[setting.column];
+  const value = settingUrl(kind, rows);
   if (value === undefined) return ok(undefined);
   const problem = {
-    message: "Enter an https URL with a public host name.",
+    message: setting.originOnly
+      ? "Enter an https URL with a public host name, port 443 and no path, such as https://gitlab.example.com."
+      : "Enter an https URL with a public host name.",
     field: setting.field,
     row: 0,
     column: setting.column,
@@ -202,6 +216,14 @@ export function settingHost(
     host === undefined ||
     url.username !== "" ||
     url.password !== ""
+  )
+    return err(problem);
+  if (
+    setting.originOnly &&
+    (url.port !== "" ||
+      url.pathname !== "/" ||
+      value.includes("?") ||
+      value.includes("#"))
   )
     return err(problem);
   return ok(host);
@@ -221,11 +243,7 @@ export function settingOrigin(
   kind: IntegrationKind,
   rows: ConfigRows,
 ): string | undefined {
-  const setting = kind.hostSetting;
-  const value =
-    setting === undefined
-      ? undefined
-      : rows[setting.field]?.[0]?.[setting.column];
+  const value = settingUrl(kind, rows);
   return value !== undefined && settingHost(kind, rows).isOk()
     ? new URL(value).origin
     : undefined;

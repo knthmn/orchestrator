@@ -1,6 +1,7 @@
 import { useLingui } from "@lingui/react/macro";
 
 import type {
+  ExternalIdentityRef,
   ExternalIdentitySource,
   IntegrationKindDto,
   LinkedAccountDto,
@@ -24,6 +25,22 @@ export function accountName(
   );
 }
 
+export function accountHost({
+  kind,
+  externalUserId,
+}: ExternalIdentityRef): string | null {
+  const end = kind === "gitlab" ? externalUserId.indexOf("/") : -1;
+  return end === -1 ? null : externalUserId.slice(0, end);
+}
+
+export function accountLabel(account: LinkedAccountDto): string {
+  const name = accountName(account);
+  const host = accountHost(account);
+  return host === null || name === account.externalUserId
+    ? name
+    : `${name} (${host})`;
+}
+
 export function usePeopleLabels() {
   const { t } = useLingui();
   const sources: Record<ExternalIdentitySource, string> = {
@@ -39,10 +56,15 @@ export function usePeopleLabels() {
   return {
     sources,
     linkedVia,
-    service: (kind: string, kinds: readonly IntegrationKindDto[]): string => {
+    service: (
+      kind: string,
+      kinds: readonly IntegrationKindDto[],
+      host: string | null = null,
+    ): string => {
       if (kind === "oauth") return t`Gmail`;
-      if (kind === "gitlab") return t`GitLab.com`;
-      return kinds.find((item) => item.kind === kind)?.name ?? kind;
+      if (kind === "gitlab" && host === null) return t`GitLab.com`;
+      const name = kinds.find((item) => item.kind === kind)?.name ?? kind;
+      return host === null ? name : t`${name}, ${host}`;
     },
   };
 }

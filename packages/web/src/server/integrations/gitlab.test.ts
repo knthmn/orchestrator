@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import type { InboundDetails } from "@/definitions/integrationEvent.defn";
 import { parseCiRefresh } from "@/server/integrations/ci";
+import { connectionHosts } from "@/server/integrations/config";
 import { gitlabKind } from "@/server/integrations/gitlab";
 import {
   parseInboundResult,
@@ -12,6 +13,7 @@ import {
 import { checkKinds } from "@/server/integrations/kinds";
 import {
   callCiRefresh,
+  callConfig,
   callHandle,
   callTool,
 } from "@/server/triggers/handlerSandbox";
@@ -24,6 +26,10 @@ const ann = { id: 7, username: "ann", name: "Ann" };
 const time = "2026-01-01T09:00:00.000Z";
 const now = String(Date.parse(time) / 1000);
 const head = "a".repeat(40);
+const selfHosted = { instance: [{ url: "https://gitlab.example.com" }] };
+const hostsOf = (
+  config: Record<string, Record<string, string>[]> = { instance: [] },
+) => connectionHosts(gitlabKind, config);
 
 type Call = { url: string; method: string; body: unknown };
 
@@ -92,9 +98,11 @@ async function handle(
     state?: unknown;
     signingSecret?: string | null;
     answer?: (call: Call) => Response;
+    config?: Record<string, Record<string, string>[]>;
   } = {},
 ) {
   const gitlab = fakeGitLab(options.answer ?? (() => Response.json(self)));
+  const config = options.config ?? { instance: [] };
   const signingSecret =
     options.signingSecret === undefined ? secret : options.signingSecret;
   const recorded: InboundDetails = {};
@@ -104,12 +112,13 @@ async function handle(
     {
       kind: "gitlab",
       credential: "gl-token",
+      config,
       ...(signingSecret === null ? {} : { signingSecret }),
       state: options.state ?? null,
     },
     "handle(event, integration)",
     {
-      allowedHosts: gitlabKind.allowedHosts,
+      allowedHosts: hostsOf(config),
       fetch: gitlab.fetch,
       onRecord: (details) =>
         Object.assign(
@@ -145,7 +154,9 @@ describe("gitlabKind", () => {
     expect(pattern?.test("42")).toBe(true);
     expect(pattern?.test("42!0")).toBe(false);
     expect(pattern?.test("acme/widgets!4")).toBe(false);
-    expect(gitlabKind.allowedHosts).toEqual(["gitlab.com"]);
+    expect(gitlabKind.allowedHosts).toEqual([]);
+    expect(hostsOf()).toEqual(["gitlab.com"]);
+    expect(hostsOf(selfHosted)).toEqual(["gitlab.example.com"]);
   });
 
   it("refuses unsigned, forged and stale requests without calling GitLab", async () => {
@@ -433,6 +444,20 @@ describe("gitlabKind", () => {
       );
     });
 
+    it("looks a commit up only on the connection's own instance", async () => {
+      const outcome = await handle(request(pipelineEvent()), {
+        config: selfHosted,
+        answer: () =>
+          Response.json([
+            { project_id: 42, iid: 4, state: "opened", sha: head },
+          ]),
+      });
+      expect(outcome.ci).toEqual([{ objectRef: "42!4", sha: head }]);
+      expect(outcome.calls.map((call) => new URL(call.url).origin)).toEqual([
+        "https://gitlab.example.com",
+      ]);
+    });
+
     it("signals nothing when the commit lookup fails", async () => {
       const outcome = await handle(request(pipelineEvent()), {
         answer: () => Response.json({ message: "403" }, { status: 403 }),
@@ -557,17 +582,27 @@ describe("gitlabKind", () => {
     async function refresh(
       api: ReturnType<typeof ciApi>,
       sha: string | null = head,
+      config?: typeof selfHosted,
     ) {
       const outcome = await callCiRefresh(
         source,
         { objectRef: "42!4", sha },
-        { credential: "gl-token", config: {} },
-        { allowedHosts: gitlabKind.allowedHosts, fetch: api.fetch },
+        { credential: "gl-token", config: config ?? {} },
+        { allowedHosts: hostsOf(config), fetch: api.fetch },
         parseCiRefresh,
       );
       if (outcome.type === "error") throw new Error(outcome.message);
       return outcome.value;
     }
+
+    it("reads CI only from the connection's own instance", async () => {
+      const api = ciApi({ jobs: { "500": [jobOf(1, "lint", "success")] } });
+      const value = await refresh(api, head, selfHosted);
+      expect(value.runs).toHaveLength(1);
+      expect(
+        new Set(api.calls.map((call) => new URL(call.url).origin)),
+      ).toEqual(new Set(["https://gitlab.example.com"]));
+    });
 
     it("tracks only merge request references", () => {
       expect(gitlabKind.ci?.objectRef?.test("42!4")).toBe(true);
@@ -834,6 +869,21 @@ describe("gitlabKind", () => {
     });
   });
 
+  it("reads the account and prefixes user IDs on a self-hosted instance", async () => {
+    const outcome = await handle(request(mrEvent("open")), {
+      config: selfHosted,
+    });
+    expect(outcome.calls.map((call) => call.url)).toEqual([
+      "https://gitlab.example.com/api/v4/user",
+    ]);
+    expect(outcome.events[0]?.externalUser.id).toBe("gitlab.example.com/7");
+    const hosted = await handle(request(mrEvent("open")));
+    expect(hosted.calls.map((call) => call.url)).toEqual([
+      "https://gitlab.com/api/v4/user",
+    ]);
+    expect(hosted.events[0]?.externalUser.id).toBe("7");
+  });
+
   describe("tools", () => {
     const tool = (name: string) =>
       gitlabKind.tools.find((item) => item.name === name)?.source ?? "";
@@ -906,7 +956,7 @@ describe("gitlabKind", () => {
           ...args,
         },
         { credential: "gl-token", config: {}, sender },
-        { allowedHosts: gitlabKind.allowedHosts, fetch: api.fetch },
+        { allowedHosts: hostsOf(), fetch: api.fetch },
       );
       return { outcome, calls: api.calls };
     }
@@ -1052,7 +1102,7 @@ describe("gitlabKind", () => {
         tool("get_merge_request"),
         { project: "42", iid: 4 },
         { credential: "gl-token", config: {}, sender },
-        { allowedHosts: gitlabKind.allowedHosts, fetch: api.fetch },
+        { allowedHosts: hostsOf(), fetch: api.fetch },
       );
       expect(outcome).toMatchObject({
         type: "ok",
@@ -1102,7 +1152,7 @@ describe("gitlabKind", () => {
         tool("get_merge_request"),
         { project: "42", iid: 4 },
         { credential: "gl-token", config: {}, sender },
-        { allowedHosts: gitlabKind.allowedHosts, fetch: api.fetch },
+        { allowedHosts: hostsOf(), fetch: api.fetch },
       );
       if (outcome.type !== "ok") throw new Error(outcome.message);
       const result = outcome.value.result as {
@@ -1476,7 +1526,7 @@ describe("gitlabKind", () => {
           draft: true,
         },
         { credential: "gl-token", config: {}, sender },
-        { allowedHosts: gitlabKind.allowedHosts, fetch: api.fetch },
+        { allowedHosts: hostsOf(), fetch: api.fetch },
       );
       expect(outcome).toMatchObject({
         type: "ok",
@@ -1485,13 +1535,47 @@ describe("gitlabKind", () => {
       expect(api.calls[1]?.body).toMatchObject({ title: "Draft: Add" });
     });
 
+    it("calls only the connection's instance and refuses redirects elsewhere", async () => {
+      const api = fakeGitLab((call) =>
+        new URL(call.url).host === "gitlab.example.com"
+          ? new Response(null, {
+              status: 302,
+              headers: { location: "https://gitlab.com/api/v4/projects/42" },
+            })
+          : Response.json({ id: 42 }),
+      );
+      const outcome = await callTool(
+        tool("comment"),
+        { project: "42", iid: 4, body: "On it" },
+        { credential: "gl-token", config: selfHosted, sender },
+        { allowedHosts: hostsOf(selfHosted), fetch: api.fetch },
+      );
+      expect(outcome.type).toBe("error");
+      expect(api.calls.map((call) => new URL(call.url).host)).toEqual([
+        "gitlab.example.com",
+      ]);
+    });
+
+    it("posts to a self-hosted instance", async () => {
+      const api = fakeGitLab(() => Response.json({ id: 3 }));
+      await callTool(
+        tool("comment"),
+        { project: "42", iid: 4, body: "On it" },
+        { credential: "gl-token", config: selfHosted, sender },
+        { allowedHosts: hostsOf(selfHosted), fetch: api.fetch },
+      );
+      expect(api.calls.map((call) => call.url)).toEqual([
+        "https://gitlab.example.com/api/v4/projects/42/merge_requests/4/notes",
+      ]);
+    });
+
     it("comments and replies with the agent's name", async () => {
       const api = fakeGitLab(() => Response.json({ id: 3 }));
       const outcome = await callTool(
         tool("comment"),
         { project: "42", iid: 4, body: "On it", discussion_id: "abc123" },
         { credential: "gl-token", config: {}, sender },
-        { allowedHosts: gitlabKind.allowedHosts, fetch: api.fetch },
+        { allowedHosts: hostsOf(), fetch: api.fetch },
       );
       expect(outcome).toMatchObject({ type: "ok", value: { owned: [] } });
       expect(api.calls).toEqual([
@@ -1501,6 +1585,54 @@ describe("gitlabKind", () => {
           body: { body: "[Reviewer] On it" },
         },
       ]);
+    });
+  });
+
+  describe("instance setting", () => {
+    async function resolve(answer: (call: Call) => Response) {
+      const api = fakeGitLab(answer);
+      const outcome = await callConfig(
+        gitlabKind.config?.source ?? "",
+        selfHosted,
+        "gl-token",
+        { allowedHosts: hostsOf(selfHosted), fetch: api.fetch },
+        (value) => value,
+      );
+      return { outcome, calls: api.calls };
+    }
+
+    it("checks the token against the instance", async () => {
+      const { outcome, calls } = await resolve(() => Response.json(self));
+      expect(outcome).toMatchObject({
+        type: "ok",
+        value: {
+          instance: [{ values: { url: "https://gitlab.example.com" } }],
+        },
+      });
+      expect(calls.map((call) => call.url)).toEqual([
+        "https://gitlab.example.com/api/v4/user",
+      ]);
+    });
+
+    it("rejects a token the instance refuses", async () => {
+      const { outcome } = await resolve(
+        () => new Response(null, { status: 401 }),
+      );
+      expect(outcome).toMatchObject({
+        type: "ok",
+        value: { error: { field: "instance", column: "url" } },
+      });
+    });
+
+    it.each([
+      ["a login page", () => new Response("<html>Sign in</html>")],
+      ["other JSON", () => Response.json({ status: "ok" })],
+    ])("rejects an instance that answers with %s", async (_, answer) => {
+      const { outcome } = await resolve(answer);
+      expect(outcome).toMatchObject({
+        type: "ok",
+        value: { error: { field: "instance", column: "url" } },
+      });
     });
   });
 });

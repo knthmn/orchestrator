@@ -14,7 +14,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Field, FieldLabel } from "@/components/ui/field";
+import {
+  Field,
+  FieldError,
+  FieldLabel,
+  FieldTitle,
+} from "@/components/ui/field";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@/components/ui/tabs";
 import { GOOGLE_IDENTITY_SCOPES } from "@/definitions/google/google";
@@ -99,13 +104,31 @@ export function IntegrationDialog({
         : "token",
   );
   const form = useRef<HTMLFormElement>(null);
-  const ids = { kind: useId(), mode: useId(), app: useId() };
+  const ids = {
+    kind: useId(),
+    mode: useId(),
+    app: useId(),
+    fixed: useId(),
+  };
   const [noKind, setNoKind] = useState(false);
   const kind = kinds.find((item) => item.kind === kindName);
-  const configFields = integration?.configFields ?? kind?.configFields ?? [];
-  const [initial] = useState(() =>
-    initialConfig(integration?.configFields ?? []),
+  const storedFields = integration?.configFields ?? [];
+  const fixedFields = storedFields.flatMap((field) =>
+    field.fixedUrl === null
+      ? []
+      : [
+          {
+            name: field.name,
+            label: field.columns[0]?.label ?? field.label,
+            url: field.fixedUrl.origin,
+          },
+        ],
   );
+  const configFields =
+    integration === undefined
+      ? (kind?.configFields ?? [])
+      : storedFields.filter((field) => field.fixedUrl === null);
+  const [initial] = useState(() => initialConfig(storedFields));
   const [config, setConfig] = useState(initial);
   const [expectedConfigRevision] = useState(integration?.configRevision);
   const serviceName = kind?.name ?? integration?.kindName ?? kindName;
@@ -420,6 +443,33 @@ export function IntegrationDialog({
             integration !== undefined && integration.authMode !== mode
           }
         />
+      )}
+      {fixedFields.map((field) =>
+        field.url === null ? (
+          <Field
+            key={field.name}
+            className="gap-1.5"
+            aria-labelledby={`${ids.fixed}-${field.name}`}
+          >
+            <FieldTitle id={`${ids.fixed}-${field.name}`}>
+              {field.label}
+            </FieldTitle>
+            <FieldError role="status">
+              <Trans>
+                The stored URL is not valid. Create a new connection.
+              </Trans>
+            </FieldError>
+          </Field>
+        ) : (
+          <TextField
+            key={field.name}
+            readOnly
+            className="gap-1.5"
+            label={field.label}
+            hint={t`Can't be changed. For another address, create a new connection.`}
+            value={field.url}
+          />
+        ),
       )}
       {configFields.length === 0 ? null : (
         <ConfigFields

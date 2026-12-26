@@ -225,6 +225,44 @@ describe("connections extension", () => {
     ).toBeNull();
   });
 
+  it("shows the host of each GitLab connection", async () => {
+    const cradle = newProcess();
+    cradle.integrations.fetch = () =>
+      Promise.resolve(Response.json({ id: 1, username: "bot" }));
+    const dev = await newAgent(cradle, "Dev");
+    const connections = [
+      { name: "Hosted" },
+      {
+        name: "Own",
+        credentialValue: "glpat-own",
+        config: { instance: [{ url: "https://gitlab.example.com" }] },
+      },
+    ];
+    for (const connection of connections) {
+      const { id } = (
+        await cradle.integrations.create({ kind: "gitlab", ...connection })
+      )._unsafeUnwrap();
+      (
+        await cradle.integrations.grant(
+          id,
+          [{ kind: "agent", id: dev.id }],
+          "native",
+          kent,
+        )
+      )._unsafeUnwrap();
+    }
+    script.set("list", [{ name: "list_connections", arguments: {} }]);
+
+    await ask(cradle, dev.id, "list");
+
+    expect(toolResults[0]).toMatch(
+      /Connection: Hosted .*\nService: GitLab\nHost: gitlab\.com\n/,
+    );
+    expect(toolResults[0]).toMatch(
+      /Connection: Own .*\nService: GitLab\nHost: gitlab\.example\.com\n/,
+    );
+  });
+
   it("lets an administrator grant and revoke connections and records the history", async () => {
     const cradle = newProcess();
     const admin = await newAgent(cradle, "Admin");

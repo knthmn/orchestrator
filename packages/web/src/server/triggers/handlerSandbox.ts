@@ -683,11 +683,12 @@ async function fetchAllowed(
   signal.throwIfAborted();
   let url = checkUrl(meta.url, allowed);
   let method = meta.method;
+  let headers = meta.headers;
   let requestBody: Uint8Array | null = body;
   for (let redirects = 0; ; redirects++) {
     const response = await doFetch(url, {
       method,
-      headers: meta.headers,
+      headers,
       body: requestBody as BodyInit | null,
       redirect: "manual",
       signal,
@@ -700,7 +701,12 @@ async function fetchAllowed(
           `fetch followed more than ${String(HANDLER_REDIRECT_MAX)} redirects.`,
         );
       }
-      url = checkUrl(new URL(location, url).href, allowed);
+      const next = checkUrl(new URL(location, url).href, allowed);
+      if (next.port !== url.port)
+        headers = headers.filter(
+          ([name]) => name.toLowerCase() !== "authorization",
+        );
+      url = next;
       if (
         response.status === 303 ||
         ((response.status === 301 || response.status === 302) &&

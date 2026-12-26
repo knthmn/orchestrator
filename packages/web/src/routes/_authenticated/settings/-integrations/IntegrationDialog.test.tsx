@@ -498,6 +498,7 @@ describe("IntegrationDialog", () => {
           configFields: [
             {
               ...field,
+              fixedUrl: null,
               rows: [
                 {
                   values: { database: "db-1", property: "prj%3D" },
@@ -631,6 +632,7 @@ describe("IntegrationDialog", () => {
           configFields: [
             {
               ...field,
+              fixedUrl: null,
               rows: [
                 {
                   values: { database: "db-1", property: "prj%3D" },
@@ -695,6 +697,7 @@ describe("IntegrationDialog", () => {
             { name: "value", label: "Value", description: "Route value" },
           ],
           rows: [{ values: { value }, labels: { value } }],
+          fixedUrl: null,
         },
       ],
     });
@@ -743,6 +746,149 @@ describe("IntegrationDialog", () => {
       expect(fake.client.integrations.update.mock.calls[1]?.[0]).toMatchObject({
         expectedConfigRevision: newRevision,
         config: { routes: [{ value: "my edit" }] },
+      });
+    });
+  });
+
+  it("shows a fixed instance URL as read-only and leaves it out of an edit", async () => {
+    const user = userEvent.setup();
+    fake.client.integrations.update.mockRejectedValueOnce(
+      new ORPCError("CONFIG_INVALID", {
+        defined: true,
+        status: 400,
+        data: {
+          message: "The GitLab instance refused the token.",
+          field: "instance",
+          row: 0,
+          column: "url",
+        },
+      }),
+    );
+    renderWithProviders(
+      <IntegrationDialog
+        integration={{
+          ...({
+            id: "i1",
+            eventAgent: null,
+            name: "Example GitLab",
+            authMode: "token",
+            kindName: "GitLab",
+            credential: { valueSet: true },
+            signingSecret: null,
+          } as IntegrationDto),
+          kind: "gitlab",
+          configFields: [
+            {
+              name: "instance",
+              label: "Instance",
+              description: "A self-managed GitLab instance.",
+              columns: [
+                {
+                  name: "url",
+                  label: "Instance URL",
+                  description: "The https address of the instance.",
+                },
+              ],
+              maxRows: 1,
+              rows: [
+                {
+                  values: { url: "https://gitlab.example.com" },
+                  labels: { url: "https://gitlab.example.com" },
+                },
+              ],
+              fixedUrl: { origin: "https://gitlab.example.com" },
+            },
+          ],
+        }}
+        kinds={[]}
+        onSaved={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    const url = screen.getByRole("textbox", { name: "Instance URL" });
+    expect(url).toHaveValue("https://gitlab.example.com");
+    expect(url).toHaveAttribute("readonly");
+    expect(url).toHaveAccessibleDescription(/create a new connection/);
+    expect(
+      screen.queryByRole("button", { name: /Add to|Remove entry/ }),
+    ).not.toBeInTheDocument();
+
+    await user.type(
+      screen.getByRole("textbox", { name: "Connection name" }),
+      " 2",
+    );
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The GitLab instance refused the token.",
+    );
+    expect(fake.client.integrations.update.mock.calls[0]?.[0]).toEqual({
+      integrationId: "i1",
+      name: "Example GitLab 2",
+    });
+  });
+
+  it("replaces an invalid fixed URL with a recovery message and still saves a new name", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(
+      <IntegrationDialog
+        integration={{
+          ...({
+            id: "i1",
+            eventAgent: null,
+            name: "Example GitLab",
+            authMode: "token",
+            kindName: "GitLab",
+            credential: { valueSet: true },
+            signingSecret: null,
+          } as IntegrationDto),
+          kind: "gitlab",
+          configFields: [
+            {
+              name: "instance",
+              label: "Instance",
+              description: "Leave empty for GitLab.com.",
+              columns: [
+                {
+                  name: "url",
+                  label: "Instance URL",
+                  description: "The https address of the instance.",
+                },
+              ],
+              maxRows: 1,
+              rows: [],
+              fixedUrl: { origin: null },
+            },
+          ],
+        }}
+        kinds={[]}
+        onSaved={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(
+      screen.getByRole("group", { name: "Instance URL" }),
+    ).toHaveTextContent(
+      "The stored URL is not valid. Create a new connection.",
+    );
+    expect(
+      screen.queryByRole("textbox", { name: /Instance URL/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Add to|Remove entry/ }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/GitLab\.com/)).not.toBeInTheDocument();
+
+    await user.type(
+      screen.getByRole("textbox", { name: "Connection name" }),
+      " 2",
+    );
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      expect(fake.client.integrations.update.mock.calls[0]?.[0]).toEqual({
+        integrationId: "i1",
+        name: "Example GitLab 2",
       });
     });
   });

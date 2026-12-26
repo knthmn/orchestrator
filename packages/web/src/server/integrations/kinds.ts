@@ -50,6 +50,15 @@ export type KindConfig = {
   source: string;
 };
 
+export type HostSetting = {
+  field: string;
+  column: string;
+  cloudHost?: string | undefined;
+  defaultUrl?: string | undefined;
+  originOnly?: true | undefined;
+  fixed?: true | undefined;
+};
+
 export type IntegrationKind = {
   kind: string;
   name: string;
@@ -57,9 +66,7 @@ export type IntegrationKind = {
   credential: { description: string; minted?: string | undefined };
   signingSecret?: { description: string } | undefined;
   allowedHosts: string[];
-  hostSetting?:
-    | { field: string; column: string; cloudHost?: string }
-    | undefined;
+  hostSetting?: HostSetting | undefined;
   handlers: InboundHandlerSpec[];
   tools: OutboundToolSpec[];
   commandSource?: string | undefined;
