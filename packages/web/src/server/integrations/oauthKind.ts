@@ -11,6 +11,10 @@ export const oauthKind: IntegrationKind = {
   tools: [],
 };
 
+export function canonicalExternalUserId(kind: string, id: string): string {
+  return kind === OAUTH_KIND ? id.trim().toLowerCase() : id;
+}
+
 export const GOOGLE_TOOLS_KEY = "google";
 
 export const GMAIL_KIND = "gmail";

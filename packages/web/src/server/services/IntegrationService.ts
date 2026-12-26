@@ -39,7 +39,6 @@ import type {
   IntegrationGrantDto,
   IntegrationObjectsInput,
   IntegrationObjectsPage,
-  RecentIntegrationAccountsDto,
 } from "@/definitions/integration.defn";
 import {
   COMMAND_KINDS,
@@ -73,7 +72,6 @@ import {
   oauthAccountTable,
   oauthAppTable,
 } from "@/server/database/integration.schema";
-import { deskMessageTable } from "@/server/database/message.schema";
 import { scopeTable } from "@/server/database/scope.schema";
 import {
   triggerRunTable,
@@ -108,6 +106,7 @@ import {
   GMAIL_REF,
   GMAIL_REF_EXAMPLE,
   GOOGLE_TOOLS_KEY,
+  canonicalExternalUserId,
   OAUTH_KIND,
 } from "@/server/integrations/oauthKind";
 import {
@@ -814,67 +813,6 @@ export class IntegrationService {
     return row === undefined ? err({ type: "INTEGRATION_NOT_FOUND" }) : ok(row);
   }
 
-  async recentAccounts(
-    integrationId: string,
-  ): Promise<
-    Result<RecentIntegrationAccountsDto, { type: "INTEGRATION_NOT_FOUND" }>
-  > {
-    const integration = await this.get(integrationId);
-    if (integration.isErr()) return err({ type: "INTEGRATION_NOT_FOUND" });
-    const windowDays = 30;
-    const messageLimit = 500;
-    const recent = this.deps.database
-      .select({
-        id: deskMessageTable.id,
-        sender: deskMessageTable.sender,
-        sentAt: deskMessageTable.sentAt,
-      })
-      .from(deskMessageTable)
-      .orderBy(desc(deskMessageTable.id))
-      .limit(messageLimit)
-      .as("recent_integration_messages");
-    const rows = await this.deps.database
-      .select({
-        id: sql<string>`${recent.sender}->'externalUser'->>'id'`,
-        handle: sql<string | null>`${recent.sender}->'externalUser'->>'handle'`,
-        label: sql<
-          string | null
-        >`${recent.sender}->'externalUser'->>'displayName'`,
-      })
-      .from(recent)
-      .where(
-        and(
-          sql`${recent.sender}->>'type' = 'external'`,
-          sql`${recent.sender}->>'integrationId' = ${integrationId}`,
-          sql`${recent.sentAt} >= now() - interval '30 days'`,
-        ),
-      )
-      .orderBy(desc(recent.id));
-    const accounts = new Map<
-      string,
-      RecentIntegrationAccountsDto["accounts"][number]
-    >();
-    for (const row of rows) {
-      if (
-        typeof row.id !== "string" ||
-        row.id.length === 0 ||
-        row.id.length > INTEGRATION_FIELD_MAX_LENGTH ||
-        accounts.has(row.id)
-      )
-        continue;
-      const handle = row.handle?.slice(0, INTEGRATION_FIELD_MAX_LENGTH) ?? null;
-      accounts.set(row.id, {
-        id: row.id,
-        handle,
-        label: (row.label || handle || row.id).slice(
-          0,
-          INTEGRATION_FIELD_MAX_LENGTH,
-        ),
-      });
-    }
-    return ok({ accounts: [...accounts.values()], windowDays, messageLimit });
-  }
-
   async identities(): Promise<ExternalIdentityDto[]> {
     const rows = await this.deps.database
       .select({
@@ -909,7 +847,10 @@ export class IntegrationService {
       .insert(externalIdentityTable)
       .values({
         kind: input.kind,
-        externalUserId: input.externalUserId,
+        externalUserId: canonicalExternalUserId(
+          input.kind,
+          input.externalUserId,
+        ),
         userId,
         handle: input.handle ?? null,
       })

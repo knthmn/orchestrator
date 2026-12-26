@@ -307,6 +307,7 @@ export const gmailEventTable = snakeCase.table(
     receivedAt: timestamp().notNull(),
     senderAddress: text(),
     senderName: text(),
+    senderVerified: boolean().notNull().default(false),
     outcome: text().$type<IntegrationEventOutcome>().notNull(),
     reason: text().$type<IntegrationEventReason>(),
     error: text(),

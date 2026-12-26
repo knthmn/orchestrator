@@ -11,6 +11,7 @@ type Known = { value: string; key: string };
 type Match = { start: number; end: number; key: string };
 
 const HOLD_LIMIT = 4;
+const LABEL_START = "[secret ";
 
 type RedactingStream = {
   push(chunk: string | Uint8Array, skipped?: Skipped): void;
@@ -194,7 +195,11 @@ export class Redactor {
 }
 
 function label(key: string): string {
-  return `[secret ${key}]`;
+  return `${LABEL_START}${key}]`;
+}
+
+export function mayHoldRedactedPart(text: string): boolean {
+  return text.includes(LABEL_START.charAt(0));
 }
 
 function findMatches(text: string, known: readonly Known[]): Match[] {

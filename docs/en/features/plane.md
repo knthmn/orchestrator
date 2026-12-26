@@ -15,7 +15,7 @@ The `plane` kind reads and writes Plane work items and comments through API v1, 
 3. In Settings > Integrations, create a Plane connection and grant it under Access to the scopes or agents that need it. Enter the token, and under **Workspace** the instance URL (such as `https://plane.example.com`, or `https://api.plane.so` for Plane Cloud) and the workspace slug (such as `acme` in `/acme/projects`).
 4. Saving checks the token with `GET /api/v1/users/me/` and the workspace with its project list, and refuses a wrong token, an unknown workspace or an instance that does not answer.
 5. As a workspace admin, create a webhook in Workspace settings > Webhooks with the integration's webhook address, and enable work item and work item comment events. Copy its secret key into the connection's signing secret.
-6. Members whose Plane email equals their sign-in email are linked on their first event, through the workspace member list. Under People, add the Plane user ID of anyone else, so their comments wake agents.
+6. Members whose Plane email equals their sign-in email are linked on their first event, through the workspace member list. Anyone else links their Plane account on their own page under People, so their comments wake agents.
 
 The instance URL must use https and a public host name. It is the only host the connection's tools and handlers may call. Plane must be able to reach the webhook address.
 

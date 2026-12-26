@@ -39,14 +39,27 @@ describe("integrations router", () => {
     return { context: { headers: new Headers(), cradle } };
   };
 
-  it("refuses anonymous recent-account reads and nonexistent integration targets", async () => {
-    const input = { integrationId: "00000000-0000-4000-8000-000000000000" };
+  it("refuses anonymous reads of people and links of unsuggested accounts", async () => {
+    const input = { kind: "github", externalUserId: "13" };
     await expect(
-      call(router.recentAccounts, input, context(false)),
+      call(router.people, undefined, context(false)),
     ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
     await expect(
-      call(router.recentAccounts, input, context()),
-    ).rejects.toMatchObject({ code: "INTEGRATION_NOT_FOUND" });
+      call(router.suggestedAccounts, { kind: "github" }, context(false)),
+    ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    await expect(
+      call(router.linkSuggestedAccount, input, context(false)),
+    ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    await expect(
+      call(router.linkSuggestedAccount, input, context()),
+    ).rejects.toMatchObject({ code: "NOT_SUGGESTED" });
+    await expect(
+      call(
+        router.addIdentity,
+        { kind: "oauth", externalUserId: "\u0130".repeat(200) },
+        context(),
+      ),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
 
   it("logs only metadata when credential-bearing input fails validation", async () => {

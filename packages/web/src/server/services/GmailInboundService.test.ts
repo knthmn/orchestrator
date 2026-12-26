@@ -485,6 +485,52 @@ describe("Gmail inbound", () => {
       ["m1", "unknown sender", "no match"],
       ["m2", "failed sender check", null],
     ]);
+    expect(
+      (await cradle.people.suggestions("oauth")).map((item) => item.id),
+    ).toEqual(["cid@example.test"]);
+    const link = (externalUserId: string) =>
+      cradle.people.linkSuggested(person.id, { kind: "oauth", externalUserId });
+    expect((await link("bob@example.test"))._unsafeUnwrapErr()).toEqual({
+      type: "NOT_SUGGESTED",
+    });
+    expect((await link("cid@example.test")).isOk()).toBe(true);
+    await deliver(
+      token,
+      gmail.receive(
+        mail("m3", "Cid@Example.test", {
+          auth: "mx.google.com; dmarc=pass (p=NONE) header.from=example.test",
+        }),
+      ),
+    );
+    expect((await events(id)).find((row) => row.id === "m3")?.outcome).toBe(
+      "delivered",
+    );
+  });
+
+  it("neither suggests nor matches an address that was cut or redacted", async () => {
+    const { id, token } = await connected();
+    const auth = "mx.google.com; dmarc=pass (p=NONE) header.from=example.test";
+    const domain = "@example.test";
+    const cut = `${"a".repeat(200)}${domain}`;
+    const value = "synthetic-sentinel";
+    const hidden = `${"b".repeat(200 - domain.length - value.length)}${value}${domain}`;
+    await cradle.integrations.addIdentity(person.id, {
+      kind: "oauth",
+      externalUserId: cut.slice(0, 200),
+    });
+    await cradle.integrations.setAllowUnknownSenders(id, false, person.id);
+    cradle.secrets.redactor.add("sentinel", value);
+    try {
+      gmail.receive(mail("m1", cut, { auth }));
+      await deliver(token, gmail.receive(mail("m2", hidden, { auth })));
+      expect((await events(id)).map((row) => row.outcome)).toEqual([
+        "skipped",
+        "skipped",
+      ]);
+      expect(await cradle.people.suggestions("oauth")).toEqual([]);
+    } finally {
+      cradle.secrets.redactor.remove(value);
+    }
   });
 
   it("keeps the redacted sender when a retry cannot read the message", async () => {

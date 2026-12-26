@@ -3,8 +3,9 @@ import * as z from "zod";
 import { GrantHistoryDto } from "@/definitions/grant.defn";
 import {
   ConfigProblem,
-  RecentIntegrationAccountsInput,
-  RecentIntegrationAccountsDto,
+  PersonDto,
+  SuggestedAccountDto,
+  SuggestedAccountsInput,
   ExternalIdentityDto,
   ExternalIdentityInput,
   ExternalIdentityRef,
@@ -298,21 +299,27 @@ export const integrationsRouter = {
         errors,
       );
     }),
-  recentAccounts: authenticatedProcedure
-    .errors({ INTEGRATION_NOT_FOUND: { status: 404 } })
-    .input(RecentIntegrationAccountsInput)
-    .output(RecentIntegrationAccountsDto)
+  people: authenticatedProcedure
+    .output(z.object({ people: z.array(PersonDto) }))
+    .handler(async ({ context }) => ({
+      people: await context.cradle.people.list(),
+    })),
+  suggestedAccounts: authenticatedProcedure
+    .input(SuggestedAccountsInput)
+    .output(z.object({ accounts: z.array(SuggestedAccountDto) }))
+    .handler(async ({ context, input }) => ({
+      accounts: await context.cradle.people.suggestions(input.kind),
+    })),
+  linkSuggestedAccount: authenticatedProcedure
+    .errors({ ...integrationErrors, NOT_SUGGESTED: { status: 409 } })
+    .input(ExternalIdentityRef)
+    .output(ExternalIdentityDto)
     .handler(async ({ context, input, errors }) =>
       unwrapOrThrowORPC(
-        await context.cradle.integrations.recentAccounts(input.integrationId),
+        await context.cradle.people.linkSuggested(context.user.id, input),
         errors,
       ),
     ),
-  identities: authenticatedProcedure
-    .output(z.object({ identities: z.array(ExternalIdentityDto) }))
-    .handler(async ({ context }) => ({
-      identities: await context.cradle.integrations.identities(),
-    })),
   addIdentity: authenticatedProcedure
     .errors(integrationErrors)
     .input(ExternalIdentityInput)

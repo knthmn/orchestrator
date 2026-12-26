@@ -5,7 +5,10 @@ import {
   GMAIL_LABEL_SCOPE,
   GMAIL_READ_SCOPE,
 } from "@/definitions/google/google";
-import { INTEGRATION_EVENTS_MAX } from "@/definitions/integration.defn";
+import {
+  INTEGRATION_EVENTS_MAX,
+  INTEGRATION_FIELD_MAX_LENGTH,
+} from "@/definitions/integration.defn";
 import { GMAIL_EVENT_RETENTION_MS } from "@/definitions/integrationEvent.defn";
 import {
   GMAIL_PUSH_PUBLISHER,
@@ -737,10 +740,16 @@ export class GmailInboundService {
         message,
         row.account.accountLabel,
       );
+      const usableAddress =
+        sender.address.length <= INTEGRATION_FIELD_MAX_LENGTH;
       const from = {
         receivedAt: now,
         senderAddress: this.#clean(sender.address),
         senderName: this.#clean(sender.name),
+        senderVerified:
+          authenticated &&
+          usableAddress &&
+          this.deps.secrets.redactor.redact(sender.address) === sender.address,
       };
       if (
         (sender.address === own && authenticated) ||
@@ -772,7 +781,7 @@ export class GmailInboundService {
       const [routed] = await this.deps.integrations.route(
         row.integration,
         [event],
-        authenticated
+        authenticated && usableAddress
           ? { ownersForAnySender: true, senderIsEmail: true }
           : { ownersForAnySender: true, ignorePeople: true },
       );

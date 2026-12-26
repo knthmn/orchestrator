@@ -11,6 +11,9 @@ const fake = vi.hoisted(() => ({
   client: { oauth: { completeLink: vi.fn() } },
   navigate: vi.fn(),
 }));
+vi.mock("@/lib/authClient", () => ({
+  authClient: { useSession: () => ({ data: { user: { id: "u1" } } }) },
+}));
 vi.mock("@/lib/orpc", () => ({
   orpc: createTanstackQueryUtils(fake.client as never),
 }));
@@ -26,7 +29,7 @@ vi.mock("@tanstack/react-router", () => ({
 }));
 const { Route } = await import("./callback");
 const { takeIdentityLinkResult } =
-  await import("../settings/-integrations/identityLinkResult");
+  await import("../settings/-people/identityLinkResult");
 
 beforeEach(() => {
   fake.navigate.mockReset().mockResolvedValue(undefined);
@@ -51,7 +54,8 @@ it("returns to People after an account sign-in", async () => {
   show();
   await waitFor(() => {
     expect(fake.navigate).toHaveBeenCalledWith({
-      to: "/settings/people",
+      to: "/settings/people/$personId",
+      params: { personId: "u1" },
       replace: true,
     });
   });
@@ -68,7 +72,8 @@ it("returns to People with the reason when an account sign-in fails", async () =
   show();
   await waitFor(() => {
     expect(fake.navigate).toHaveBeenCalledWith({
-      to: "/settings/people",
+      to: "/settings/people/$personId",
+      params: { personId: "u1" },
       replace: true,
     });
   });
