@@ -282,22 +282,17 @@ export class MetricsRepository {
   async freshness(): Promise<{
     pendingSources: number;
     oldestPendingAt: Date | null;
-    importPending: boolean;
   }> {
     const result = await this.deps.database.execute<{
       pending: string;
       oldest: string | null;
-      importing: boolean;
     }>(sql`select
       (select count(*) from metric_source where processed_at is null) as pending,
-      (select min(occurred_at) from metric_source where processed_at is null) as oldest,
-      exists(select 1 from durable_session s join agent a on a.desk_session_id=s.id
-        where not exists(select 1 from metric_import_cursor c where c.durable_session_key=s.key and c.import_version=1 and c.completed_at is not null)) as importing`);
+      (select min(occurred_at) from metric_source where processed_at is null) as oldest`);
     const row = result.rows[0];
     return {
       pendingSources: Number(row?.pending ?? 0),
       oldestPendingAt: row?.oldest ? new Date(row.oldest) : null,
-      importPending: row?.importing ?? true,
     };
   }
 
