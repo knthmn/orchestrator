@@ -19,7 +19,6 @@ mockElementSize();
 const fake = vi.hoisted(() => ({
   client: {
     skills: {
-      save: vi.fn(),
       delete: vi.fn(),
       move: vi.fn(),
       publish: vi.fn(),
@@ -42,7 +41,6 @@ vi.mock("@tanstack/react-router", () => ({
     <a href={to}>{children}</a>
   ),
   useNavigate: () => fake.navigate,
-  useBlocker: () => ({ status: "idle", proceed: vi.fn(), reset: vi.fn() }),
 }));
 
 const { SkillPage } = await import("./SkillPage");
@@ -94,11 +92,11 @@ const published: SkillDto = {
   usedBy: [{ scope: ref(web), enabledAt: new Date(0), enabledBy: null }],
 };
 
-function renderPage(value: SkillDto) {
+function renderPage(value: SkillDto, tab?: "scopes") {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  return render(<SkillPage skill={value} />, {
+  return render(<SkillPage skill={value} tab={tab} />, {
     wrapper: ({ children }: { children: ReactNode }) => (
       <QueryClientProvider client={queryClient}>
         <ComponentTestingProvider>{children}</ComponentTestingProvider>
@@ -121,12 +119,10 @@ describe("global skills on the skill page", () => {
     fake.client.scopes.list.mockResolvedValue({ scopes });
   });
 
-  it("publishes a local skill after a confirmation, without a Used by section", async () => {
+  it("publishes a local skill after a confirmation, from the menu", async () => {
     const user = userEvent.setup();
     fake.client.skills.publish.mockResolvedValue(published);
     renderPage(skill);
-    expect(screen.queryByRole("heading", { name: /Used by/ })).toBeNull();
-    expect(screen.queryByText(/can edit the skill/)).toBeNull();
 
     await openMenuItem(user, "Publish");
     expect(screen.getByText(/No scope uses it until/)).toBeVisible();
@@ -157,21 +153,55 @@ describe("global skills on the skill page", () => {
     });
   });
 
+  it("asks to publish a local skill on the Scopes tab", async () => {
+    const user = userEvent.setup();
+    renderPage(skill, "scopes");
+    expect(screen.getByText(/Publish this skill to enable it/)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Publish" }));
+    expect(screen.getByRole("dialog")).toHaveTextContent("Publish checklist?");
+  });
+
+  it("searches and pages more than 10 scopes", async () => {
+    const user = userEvent.setup();
+    renderPage(
+      {
+        ...published,
+        usedBy: Array.from({ length: 12 }, (_, index) => ({
+          scope: ref(scope(`scope-${String(index)}`, `Team ${String(index)}`)),
+          enabledAt: new Date(0),
+          enabledBy: null,
+        })),
+      },
+      "scopes",
+    );
+    expect(screen.getAllByRole("button", { name: /Disable for/ })).toHaveLength(
+      10,
+    );
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+    expect(screen.getAllByRole("button", { name: /Disable for/ })).toHaveLength(
+      2,
+    );
+    await user.type(screen.getByLabelText("Search enabled scopes"), "team 3");
+    expect(
+      screen.getByRole("button", { name: "Disable for Team 3" }),
+    ).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Next page" })).toBeNull();
+  });
+
   it("offers only scopes that neither own nor use the skill, with no default", async () => {
     const user = userEvent.setup();
     fake.client.skills.enable.mockResolvedValue(published);
-    renderPage(published);
+    renderPage(published, "scopes");
 
-    const enable = screen.getByRole("button", { name: "Enable for scope" });
+    const enable = screen.getByRole("button", { name: "Enable" });
     await waitFor(() => {
       expect(enable).toBeEnabled();
     });
     await user.click(enable);
-    await user.click(screen.getByRole("button", { name: "Enable" }));
     expect(screen.getByText("Select a scope.")).toBeVisible();
-    expect(screen.getByLabelText("Scope")).toHaveFocus();
+    expect(screen.getByLabelText("Scope to enable")).toHaveFocus();
     expect(fake.client.skills.enable).not.toHaveBeenCalled();
-    await user.click(screen.getByLabelText("Scope"));
+    await user.click(screen.getByLabelText("Scope to enable"));
     expect(
       (await screen.findAllByRole("option")).map(
         (option) => option.textContent,
@@ -199,24 +229,27 @@ describe("global skills on the skill page", () => {
         data: { scope: "billing", name: "checklist" },
       }),
     );
-    renderPage(published);
+    renderPage(published, "scopes");
 
-    const enable = screen.getByRole("button", { name: "Enable for scope" });
+    const enable = screen.getByRole("button", { name: "Enable" });
     await waitFor(() => {
       expect(enable).toBeEnabled();
     });
-    await user.click(enable);
-    await chooseOption(user, screen.getByLabelText("Scope"), "Billing");
+    await chooseOption(
+      user,
+      screen.getByLabelText("Scope to enable"),
+      "Billing",
+    );
     await user.click(screen.getByRole("button", { name: "Enable" }));
 
     expect(
       await screen.findByText(/Billing already has a skill named checklist/),
     ).toBeVisible();
-    expect(screen.getByLabelText("Scope")).toHaveAccessibleDescription(
-      /already has a skill/,
-    );
+    expect(
+      screen.getByLabelText("Scope to enable"),
+    ).toHaveAccessibleDescription(/already has a skill/);
     await waitFor(() => {
-      expect(screen.getByLabelText("Scope")).toHaveFocus();
+      expect(screen.getByLabelText("Scope to enable")).toHaveFocus();
     });
     expect(screen.getByRole("link", { name: "Open it" })).toBeVisible();
   });
@@ -224,7 +257,7 @@ describe("global skills on the skill page", () => {
   it("disables the skill for a scope that uses it", async () => {
     const user = userEvent.setup();
     fake.client.skills.disable.mockResolvedValue({ ...published, usedBy: [] });
-    renderPage(published);
+    renderPage(published, "scopes");
 
     await user.click(screen.getByRole("button", { name: "Disable for Web" }));
 

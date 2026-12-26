@@ -24,7 +24,6 @@ import {
   SKILL_MAX_BYTES,
   SKILL_MAX_ENTRIES,
   type SkillAuthor,
-  type SkillCreateInput,
   type SkillDto,
   type SkillEnablementDto,
   type SkillFile,
@@ -61,7 +60,6 @@ import {
   hasPathConflict,
   isSkillFilePath,
   readSkillFolder,
-  skillTemplate,
   totalSize,
   writeSkillFolder,
 } from "@/server/skills/skillFolder";
@@ -838,48 +836,6 @@ export class SkillService {
     if (this.#unsaved.has(key) || this.#unsaved.size < UNSAVED_SKILLS_MAX) {
       this.#unsaved.set(key, { scopeId, name, problem });
     }
-  }
-
-  async create(
-    input: SkillCreateInput,
-    userId: string,
-  ): Promise<Result<SkillDto, SkillError>> {
-    const scope = await this.deps.scopes.get(input.scopeId);
-    if (scope.isErr()) return err({ type: "SCOPE_NOT_FOUND" });
-    const scopeId = scope.value.id;
-    const { name } = input;
-    return this.#serialized([keyOf(scopeId, name)], async () => {
-      const [taken] = await this.#namesIn(this.deps.database, scopeId, name);
-      if (taken !== undefined) {
-        return err(
-          taken.scope === scope.value.slug
-            ? ({ type: "SKILL_EXISTS" } as const)
-            : ({ type: "SKILL_NAME_TAKEN", data: taken } as const),
-        );
-      }
-      const files: SkillFiles = {
-        [SKILL_FILE]: {
-          encoding: "utf8",
-          content: skillTemplate(name, input.description),
-        },
-      };
-      const [row] = await this.deps.database
-        .insert(skillTable)
-        .values({
-          id: randomUUID(),
-          scopeId,
-          name,
-          files,
-          updatedByAgentId: null,
-          updatedByUserId: userId,
-        })
-        .onConflictDoNothing()
-        .returning();
-      if (row === undefined) return err({ type: "SKILL_EXISTS" } as const);
-      this.#unsaved.delete(keyOf(scopeId, name));
-      await this.#writeFolder(scopeId, name, files);
-      return this.#get(scopeId, name);
-    });
   }
 
   async save(

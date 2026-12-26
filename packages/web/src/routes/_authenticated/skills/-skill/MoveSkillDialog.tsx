@@ -22,13 +22,11 @@ import { orpc } from "@/lib/orpc";
 export function MoveSkillDialog({
   skill,
   scopes,
-  discardsEdits,
   onClose,
   onMoved,
 }: {
   skill: SkillDto;
   scopes: ScopeDto[];
-  discardsEdits: boolean;
   onClose: () => void;
   onMoved: (moved: SkillDto) => void;
 }) {
@@ -36,7 +34,7 @@ export function MoveSkillDialog({
   const queryClient = useQueryClient();
   const [scopeId, setScopeId] = useState(skill.scope.id);
   const [unchanged, setUnchanged] = useState(false);
-  const ids = { select: useId(), error: useId(), warning: useId() };
+  const ids = { select: useId(), error: useId() };
   const move = useMutation(
     orpc.skills.move.mutationOptions({
       onSuccess: async (moved) => {
@@ -117,14 +115,6 @@ export function MoveSkillDialog({
               </FieldError>
             ) : null}
           </Field>
-          {discardsEdits ? (
-            <p id={ids.warning} className="text-sm text-destructive">
-              <Trans>
-                Your changes to this skill are not saved. The move discards
-                them; save them first to keep them.
-              </Trans>
-            </p>
-          ) : null}
           {move.isError && !nameTaken ? (
             <ErrorState
               message={t`The skill could not be moved.`}
@@ -148,7 +138,6 @@ export function MoveSkillDialog({
             type="submit"
             form="move-skill-form"
             isPending={move.isPending}
-            aria-describedby={discardsEdits ? ids.warning : undefined}
           >
             <Trans>Move skill</Trans>
           </Button>

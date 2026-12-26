@@ -66,20 +66,6 @@ export function describeSkill(
   return { description, problems };
 }
 
-export function skillTemplate(name: string, description: string): string {
-  return [
-    "---",
-    `name: ${name}`,
-    `description: ${JSON.stringify(description)}`,
-    "---",
-    "",
-    "## Steps",
-    "",
-    "1. ",
-    "",
-  ].join("\n");
-}
-
 export function isSkillFilePath(path: string): boolean {
   return (
     path.length > 0 &&

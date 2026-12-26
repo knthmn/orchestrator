@@ -1,7 +1,7 @@
 import { ORPCError } from "@orpc/client";
 import { createTanstackQueryUtils } from "@orpc/tanstack-query";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -19,22 +19,13 @@ mockElementSize();
 const fake = vi.hoisted(() => ({
   client: {
     skills: {
-      disable: vi.fn(),
-      save: vi.fn(),
       delete: vi.fn(),
-      create: vi.fn(),
       move: vi.fn(),
     },
     scopes: { list: vi.fn() },
     agents: { list: vi.fn() },
   },
   navigate: vi.fn(),
-  blocker: {
-    status: "idle",
-    proceed: vi.fn(),
-    reset: vi.fn(),
-    shouldBlock: (): boolean => false,
-  },
 }));
 
 vi.mock("@/lib/orpc", () => ({
@@ -43,18 +34,35 @@ vi.mock("@/lib/orpc", () => ({
 }));
 
 vi.mock("@tanstack/react-router", () => ({
-  Link: ({ to, children }: { to: string; children: ReactNode }) => (
-    <a href={to}>{children}</a>
-  ),
-  useNavigate: () => fake.navigate,
-  useBlocker: (options: { shouldBlockFn: () => boolean }) => {
-    fake.blocker.shouldBlock = options.shouldBlockFn;
-    return fake.blocker;
+  Link: ({
+    to,
+    params = {},
+    search = {},
+    activeOptions: _activeOptions,
+    children,
+    ...props
+  }: {
+    to: string;
+    params?: Record<string, string>;
+    search?: Record<string, string>;
+    activeOptions?: unknown;
+    children: ReactNode;
+  }) => {
+    const path = Object.entries(params).reduce(
+      (value, [key, param]) => value.replace(`$${key}`, param),
+      to,
+    );
+    const query = new URLSearchParams(search).toString();
+    return (
+      <a {...props} href={query === "" ? path : `${path}?${query}`}>
+        {children}
+      </a>
+    );
   },
+  useNavigate: () => fake.navigate,
 }));
 
 const { SkillPage, SkillPageStatus } = await import("./SkillPage");
-const { CreateSkillDialog } = await import("./CreateSkillDialog");
 
 const ROOT_ID = "00000000-0000-4000-8000-000000000001";
 const WEB_ID = "00000000-0000-4000-8000-000000000002";
@@ -90,10 +98,26 @@ const skill: SkillDto = {
       path: "SKILL.md",
       encoding: "utf8",
       size: 10,
-      text: "---\nname: deploy\n---\n",
+      text: "---\nname: deploy\n---\n\nRun [the script](run.sh), see [missing](gone.md), [docs](https://example.com/) or ![the logo](logo.png).\n",
     },
-    { path: "run.sh", encoding: "utf8", size: 8, text: "echo hi\n" },
-    { path: "logo.png", encoding: "base64", size: 2048, text: null },
+    {
+      path: "run.sh",
+      encoding: "utf8",
+      size: 8,
+      text: "echo hi\n",
+    },
+    {
+      path: "logo.png",
+      encoding: "base64",
+      size: 2048,
+      text: null,
+    },
+    {
+      path: "data.bin",
+      encoding: "base64",
+      size: 12,
+      text: null,
+    },
   ],
 };
 
@@ -113,7 +137,6 @@ function renderWithClient(children: ReactNode) {
 describe("SkillPage", () => {
   beforeEach(() => {
     vi.resetAllMocks();
-    fake.blocker.status = "idle";
     fake.client.scopes.list.mockResolvedValue({ scopes });
     fake.client.agents.list.mockResolvedValue({
       agents: [
@@ -125,7 +148,6 @@ describe("SkillPage", () => {
 
   it("shows scope and relative edit facts", async () => {
     renderWithClient(<SkillPage skill={skill} />);
-    expect(screen.queryByText(/can also edit it/)).toBeNull();
     expect(screen.getByText("Last edited")).toBeVisible();
     expect(
       await screen.findByRole("link", { name: /Dev\s*@\s*Web/ }),
@@ -137,28 +159,6 @@ describe("SkillPage", () => {
     expect(
       screen.queryByRole("button", { name: "Move to scope" }),
     ).not.toBeInTheDocument();
-  });
-
-  it("distinguishes the agents who edited and enabled a global skill", async () => {
-    renderWithClient(
-      <SkillPage
-        skill={{
-          ...skill,
-          publishedAt: new Date(0),
-          usedBy: [
-            {
-              scope: { id: WEB_ID, slug: "web", name: "Web", color: "gray" },
-              enabledAt: new Date(0),
-              enabledBy: { type: "agent", id: "b", name: "Web Dev" },
-            },
-          ],
-        }}
-      />,
-    );
-    expect(
-      await screen.findByRole("link", { name: /Dev\s*@\s*General/ }),
-    ).toBeVisible();
-    expect(screen.getByRole("link", { name: /Dev\s*@\s*Web/ })).toBeVisible();
   });
 
   it("uses Person for an unnamed user", () => {
@@ -187,112 +187,172 @@ describe("SkillPage", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Loading the skill");
   });
 
-  it("blocks leaving the page only with unsaved edits", async () => {
-    const user = userEvent.setup();
+  it("opens on SKILL.md, without its front matter", () => {
     renderWithClient(<SkillPage skill={skill} />);
-    expect(fake.blocker.shouldBlock()).toBe(false);
-
-    await user.type(screen.getByLabelText("run.sh"), "x");
-
-    expect(fake.blocker.shouldBlock()).toBe(true);
-  });
-
-  it("clears the dirty state when edits are reverted", async () => {
-    const user = userEvent.setup();
-    renderWithClient(<SkillPage skill={skill} />);
-    const editor = screen.getByLabelText("run.sh");
-    await user.type(editor, "x");
-    await user.clear(editor);
-    await user.type(editor, "echo hi\n");
-    expect(fake.blocker.shouldBlock()).toBe(false);
-  });
-
-  it("asks before it discards unsaved edits", async () => {
-    const user = userEvent.setup();
-    fake.blocker.status = "blocked";
-    renderWithClient(<SkillPage skill={skill} />);
-
-    await user.click(
-      screen.getByRole("button", { name: "Discard changes and leave" }),
-    );
-
-    expect(fake.blocker.proceed).toHaveBeenCalled();
-  });
-
-  it("saves only the edited text files", async () => {
-    const user = userEvent.setup();
-    fake.client.skills.save.mockResolvedValue(skill);
-    renderWithClient(<SkillPage skill={skill} />);
-
-    expect(screen.getByText("logo.png, 2 kB")).toBeVisible();
-    const editor = screen.getByLabelText("SKILL.md");
-    await user.clear(editor);
-    await user.type(editor, "New text");
-    await user.click(screen.getByRole("button", { name: "Save skill" }));
-
-    expect(fake.client.skills.save).toHaveBeenCalledWith(
-      {
-        scope: "general",
-        name: "deploy",
-        textFiles: { "SKILL.md": "New text" },
-      },
-      expect.anything(),
-    );
-  });
-
-  it("preserves a revert to the old text while a save is pending", async () => {
-    const user = userEvent.setup();
-    const initial = {
-      ...skill,
-      files: skill.files.map((file) =>
-        file.path === "run.sh" ? { ...file, text: "A" } : file,
+    const content = within(screen.getByRole("region", { name: "SKILL.md" }));
+    expect(content.queryByText(/name: deploy/)).toBeNull();
+    expect(
+      within(screen.getByRole("navigation", { name: "Files" })).getByRole(
+        "link",
+        { name: "SKILL.md" },
       ),
-    };
-    const saved = {
-      ...initial,
-      files: initial.files.map((file) =>
-        file.path === "run.sh" ? { ...file, text: "B" } : file,
-      ),
-    };
-    let resolveSave: (value: SkillDto) => void = () => {};
-    const pendingSave = new Promise<SkillDto>((resolve) => {
-      resolveSave = resolve;
-    });
-    fake.client.skills.save.mockReturnValue(pendingSave);
-    const view = renderWithClient(<SkillPage skill={initial} />);
-    const editor = screen.getByLabelText("run.sh");
-    await user.clear(editor);
-    await user.type(editor, "B");
-    await user.click(screen.getByRole("button", { name: "Save skill" }));
-    await user.clear(editor);
-    await user.type(editor, "A");
-    await act(async () => {
-      resolveSave(saved);
-      await pendingSave;
-    });
-    view.rerender(<SkillPage skill={saved} />);
-    expect(screen.getByLabelText("run.sh")).toHaveValue("A");
-    expect(fake.blocker.shouldBlock()).toBe(true);
-    await user.click(screen.getByRole("button", { name: "Save skill" }));
-    expect(fake.client.skills.save.mock.calls.at(-1)?.[0]).toEqual({
-      scope: "general",
-      name: "deploy",
-      textFiles: { "run.sh": "A" },
-    });
+    ).toHaveAttribute("aria-current", "page");
   });
 
-  it("explains that a deleted skill cannot be saved", async () => {
-    const user = userEvent.setup();
-    fake.client.skills.save.mockRejectedValue(
-      new ORPCError("SKILL_NOT_FOUND", { status: 404, defined: true }),
-    );
+  it("links from a skill to its own files, and not to missing ones", () => {
     renderWithClient(<SkillPage skill={skill} />);
+    const content = within(screen.getByRole("region", { name: "SKILL.md" }));
+    expect(content.getByRole("link", { name: "the script" })).toHaveAttribute(
+      "href",
+      "/skills/general/deploy?file=run.sh",
+    );
+    expect(content.getByRole("link", { name: "the logo" })).toHaveAttribute(
+      "href",
+      "/skills/general/deploy?file=logo.png",
+    );
+    expect(content.getByText(/missing/)).toBeVisible();
+    expect(content.queryByRole("link", { name: "missing" })).toBeNull();
+    expect(content.getByRole("link", { name: "docs" })).toHaveAttribute(
+      "href",
+      "https://example.com/",
+    );
+  });
 
-    await user.type(screen.getByLabelText("run.sh"), "x");
-    await user.click(screen.getByRole("button", { name: "Save skill" }));
+  const withSkillFile = (
+    text: string,
+    problems: SkillDto["problems"] = [],
+  ): SkillDto => ({
+    ...skill,
+    problems,
+    files: skill.files.map((item) =>
+      item.path === "SKILL.md" ? { ...item, text } : item,
+    ),
+  });
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "An agent or a user deleted this skill.",
+  it("opens links with the path of the skill in the machine", () => {
+    renderWithClient(
+      <SkillPage
+        skill={withSkillFile(
+          "[own](/skills/deploy/run.sh) and [other](/skills/release/run.sh)",
+        )}
+      />,
+    );
+    expect(screen.getByRole("link", { name: "own" })).toHaveAttribute(
+      "href",
+      "/skills/general/deploy?file=run.sh",
+    );
+    expect(screen.queryByRole("link", { name: "other" })).toBeNull();
+  });
+
+  it("shows a linked image as one link", () => {
+    renderWithClient(
+      <SkillPage skill={withSkillFile("[![the logo](logo.png)](run.sh)")} />,
+    );
+    const link = screen.getByRole("link", { name: "the logo" });
+    expect(link).toHaveAttribute("href", "/skills/general/deploy?file=run.sh");
+    expect(link.querySelector("a")).toBeNull();
+  });
+
+  it("shows the source of SKILL.md when its front matter is invalid", () => {
+    renderWithClient(
+      <SkillPage
+        skill={withSkillFile(
+          "---\nname: deploy\n---  \n\nHidden steps\n\n---\n\nEnd\n",
+          ["INVALID_FRONT_MATTER"],
+        )}
+      />,
+    );
+    expect(screen.getByText("Hidden steps")).toBeVisible();
+    expect(screen.getByText("name: deploy")).toBeVisible();
+  });
+
+  it("shows the source of SKILL.md when its first block has no description", () => {
+    renderWithClient(
+      <SkillPage
+        skill={withSkillFile("---\n# Overview\nHidden steps\n---\nEnd\n", [
+          "NAME_MISMATCH",
+          "DESCRIPTION_MISSING",
+        ])}
+      />,
+    );
+    expect(screen.getByText("Hidden steps")).toBeVisible();
+  });
+
+  it("shows a file with many lines as one plain block", () => {
+    const text = "a,b\n".repeat(5000);
+    const view = renderWithClient(
+      <SkillPage
+        skill={{
+          ...skill,
+          files: [
+            ...skill.files,
+            { path: "data.csv", encoding: "utf8", size: text.length, text },
+          ],
+        }}
+        file="data.csv"
+      />,
+    );
+    expect(
+      view.container.querySelectorAll("[data-slot=code-block-line]"),
+    ).toHaveLength(0);
+    expect(
+      view.container.querySelector("[data-slot=code-block-code]")?.textContent,
+    ).toBe(text);
+  });
+
+  it("moves the focus to a file opened from a link in the content", async () => {
+    const user = userEvent.setup();
+    const view = renderWithClient(<SkillPage skill={skill} />);
+    await user.click(screen.getByRole("link", { name: "the script" }));
+    view.rerender(<SkillPage skill={skill} file="run.sh" />);
+    expect(screen.getByRole("region", { name: "run.sh" })).toHaveFocus();
+  });
+
+  it("shows the type and size of binary files", () => {
+    const view = renderWithClient(<SkillPage skill={skill} file="logo.png" />);
+    expect(screen.getByText("Binary file (image/png), 2 kB")).toBeVisible();
+    view.rerender(<SkillPage skill={skill} file="data.bin" />);
+    expect(screen.getByText("Binary file, 12 byte")).toBeVisible();
+  });
+
+  it("falls back to SKILL.md for an unknown file, and hides the tree for one file", () => {
+    renderWithClient(
+      <SkillPage
+        skill={{ ...skill, files: skill.files.slice(0, 1) }}
+        file="gone.md"
+      />,
+    );
+    expect(screen.getByRole("region", { name: "SKILL.md" })).toBeVisible();
+    expect(screen.queryByRole("navigation", { name: "Files" })).toBeNull();
+  });
+
+  it("searches the files of a large skill and keeps its folders closed", async () => {
+    const user = userEvent.setup();
+    const files = Array.from({ length: 25 }, (_, index) => ({
+      path: `reports/region-${String(index)}.md`,
+      encoding: "utf8" as const,
+      size: 1,
+      text: "x",
+    }));
+    renderWithClient(
+      <SkillPage
+        skill={{ ...skill, files: [...skill.files.slice(0, 1), ...files] }}
+      />,
+    );
+    expect(screen.queryByRole("link", { name: "region-7.md" })).toBeNull();
+    await user.type(screen.getByLabelText("Search files"), "region-7");
+    expect(screen.getByRole("link", { name: "region-7.md" })).toBeVisible();
+    await user.clear(screen.getByLabelText("Search files"));
+    await user.click(screen.getByRole("button", { name: "reports" }));
+    expect(screen.getByRole("link", { name: "region-24.md" })).toBeVisible();
+  });
+
+  it("keeps the open file in the URL when the tab changes", async () => {
+    const user = userEvent.setup();
+    renderWithClient(<SkillPage skill={skill} file="run.sh" />);
+    await user.click(screen.getByRole("tab", { name: "Scopes" }));
+    expect(fake.navigate).toHaveBeenCalledWith(
+      expect.objectContaining({ search: { file: "run.sh", tab: "scopes" } }),
     );
   });
 
@@ -346,32 +406,6 @@ describe("SkillPage", () => {
     });
   });
 
-  it("warns that a move discards unsaved edits and does not block after it", async () => {
-    const user = userEvent.setup();
-    const web = { id: WEB_ID, slug: "web", name: "Web" };
-    fake.client.skills.move.mockResolvedValue({ ...skill, scope: web });
-    renderWithClient(<SkillPage skill={skill} />);
-    await user.type(screen.getByLabelText("run.sh"), "x");
-
-    await user.click(screen.getByRole("button", { name: "More actions" }));
-    const open = await screen.findByRole("menuitem", { name: "Move to scope" });
-    await waitFor(() => {
-      expect(open).toBeEnabled();
-    });
-    await user.click(open);
-    expect(screen.getByText(/The move discards them/)).toBeVisible();
-    expect(
-      screen.getByRole("button", { name: "Move skill" }),
-    ).toHaveAccessibleDescription(/The move discards them/);
-    await chooseOption(user, screen.getByLabelText("Scope"), "Web");
-    await user.click(screen.getByRole("button", { name: "Move skill" }));
-
-    await waitFor(() => {
-      expect(fake.navigate).toHaveBeenCalled();
-    });
-    expect(fake.blocker.shouldBlock()).toBe(false);
-  });
-
   it("explains that the target scope has a skill with the same name", async () => {
     const user = userEvent.setup();
     fake.client.skills.move.mockRejectedValue(
@@ -391,103 +425,5 @@ describe("SkillPage", () => {
     expect(
       await screen.findByText(/That scope already has a skill with this name/),
     ).toBeVisible();
-  });
-});
-
-describe("CreateSkillDialog", () => {
-  beforeEach(() => {
-    vi.resetAllMocks();
-  });
-
-  it("defaults to the supplied scope and searches scopes", async () => {
-    const user = userEvent.setup();
-    renderWithClient(
-      <CreateSkillDialog
-        scopes={scopes}
-        defaultScopeId={WEB_ID}
-        onClose={() => {}}
-        onCreated={() => {}}
-      />,
-    );
-    expect(screen.getByLabelText("Scope")).toHaveTextContent("Web");
-    await user.click(screen.getByLabelText("Scope"));
-    await user.type(await screen.findByPlaceholderText("Search scopes"), "Web");
-    expect(screen.getByRole("option", { name: "Web" })).toBeVisible();
-    expect(screen.getAllByRole("option")).toHaveLength(1);
-  });
-
-  it("checks the name before it creates a skill", async () => {
-    const user = userEvent.setup();
-    renderWithClient(
-      <CreateSkillDialog
-        scopes={scopes}
-        onClose={() => {}}
-        onCreated={() => {}}
-      />,
-    );
-
-    await user.type(screen.getByLabelText("Name"), "Bad Name");
-    await user.type(screen.getByLabelText("Description"), "Use it.");
-    await user.click(screen.getByRole("button", { name: "Create skill" }));
-
-    expect(screen.getByLabelText("Name")).toHaveAttribute(
-      "aria-invalid",
-      "true",
-    );
-    expect(fake.client.skills.create).not.toHaveBeenCalled();
-    expect(screen.getByLabelText("Name")).toHaveFocus();
-  });
-
-  it("moves focus to the name when the name is taken", async () => {
-    const user = userEvent.setup();
-    fake.client.skills.create.mockRejectedValue(
-      new ORPCError("SKILL_EXISTS", { status: 409, defined: true }),
-    );
-    renderWithClient(
-      <CreateSkillDialog
-        scopes={scopes}
-        onClose={() => {}}
-        onCreated={() => {}}
-      />,
-    );
-
-    await user.type(screen.getByLabelText("Name"), "deploy");
-    await user.type(screen.getByLabelText("Description"), "Use it.");
-    await user.click(screen.getByRole("button", { name: "Create skill" }));
-
-    expect(
-      await screen.findByText(
-        "This scope already has a skill with this name. Choose another name.",
-      ),
-    ).toBeVisible();
-    expect(screen.getByLabelText("Name")).toHaveFocus();
-  });
-
-  it("creates the skill in the chosen scope, the first by name by default", async () => {
-    const user = userEvent.setup();
-    const onCreated = vi.fn();
-    fake.client.skills.create.mockResolvedValue(skill);
-    renderWithClient(
-      <CreateSkillDialog
-        scopes={scopes}
-        onClose={() => {}}
-        onCreated={onCreated}
-      />,
-    );
-
-    expect(screen.getByLabelText("Scope")).toHaveTextContent("General");
-    await chooseOption(user, screen.getByLabelText("Scope"), "Web");
-    await user.type(screen.getByLabelText("Name"), "deploy");
-    await user.type(screen.getByLabelText("Description"), "Use it.");
-    await user.click(screen.getByRole("button", { name: "Create skill" }));
-
-    await waitFor(() => {
-      expect(onCreated).toHaveBeenCalledWith(skill);
-    });
-    expect(fake.client.skills.create.mock.calls[0]?.[0]).toEqual({
-      scopeId: WEB_ID,
-      name: "deploy",
-      description: "Use it.",
-    });
   });
 });

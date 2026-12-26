@@ -1,3 +1,6 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
 import { isNotNull } from "drizzle-orm";
 import {
   afterAll,
@@ -128,21 +131,20 @@ describe("global skill tools", () => {
       await cradle.agents.setManagesScope(manager.id, true, person)
     )._unsafeUnwrap();
     const worker = await newAgent(cradle, "Worker", web.id);
+    for (const [name, description] of [
+      ["checklist", "Cut a release."],
+      ["hidden", "Local only."],
+    ] as const) {
+      const dir = join(cradle.skills.scopeDir(release.id), name);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(
+        join(dir, "SKILL.md"),
+        `---\nname: ${name}\ndescription: ${description}\n---\n`,
+      );
+      await cradle.skills.saveFromDisk(release.id, name, null);
+    }
     const skill = (
-      await cradle.skills.create(
-        {
-          scopeId: release.id,
-          name: "checklist",
-          description: "Cut a release.",
-        },
-        "user-1",
-      )
-    )._unsafeUnwrap();
-    (
-      await cradle.skills.create(
-        { scopeId: release.id, name: "hidden", description: "Local only." },
-        "user-1",
-      )
+      await cradle.skills.get({ scope: release.slug, name: "checklist" })
     )._unsafeUnwrap();
     await cradle.skills.publish(
       { scope: release.slug, name: "checklist" },

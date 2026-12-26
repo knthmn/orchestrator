@@ -4,7 +4,7 @@ import type { ScopeDto } from "@/definitions/scope.defn";
 import type { SkillSummaryDto } from "@/definitions/skill.defn";
 import { scopeFilterIds } from "@/lib/scopes";
 
-import { filterSkills, skillEntries } from "./skillList";
+import { filterSkills, sortSkills, summarizeUsedBy } from "./skillList";
 
 const scope = (id: string, name: string): ScopeDto => ({
   id,
@@ -52,43 +52,85 @@ const skill = (
   })),
 });
 
-describe("skill list", () => {
-  it("lists a global skill under its owner and each scope that uses it", () => {
-    const rows = [
-      skill("a", release, "checklist", [web, billing]),
-      skill("b", web, "lint"),
-    ];
-    expect(
-      skillEntries(rows, { globalOnly: false }).map((entry) => [
-        entry.skill.name,
-        entry.scope.name,
-      ]),
-    ).toEqual([
-      ["checklist", "Release"],
-      ["checklist", "Web"],
-      ["checklist", "Billing"],
-      ["lint", "Web"],
+const names = (skills: SkillSummaryDto[]) =>
+  skills.map((item) => `${item.name}@${item.scope.name}`);
+
+describe("filterSkills", () => {
+  const rows = [
+    skill("a", release, "deploy", [web, billing]),
+    skill("b", web, "lint"),
+    skill("c", billing, "deploy"),
+  ];
+  const filter = (
+    options: Partial<Parameters<typeof filterSkills>[1]>,
+  ): string[] =>
+    names(
+      filterSkills(rows, {
+        ids: undefined,
+        query: "",
+        globalOnly: false,
+        ...options,
+      }),
+    );
+
+  it("lists a skill once for the scopes that own or use it", () => {
+    expect(filter({ ids: scopeFilterIds(scopes, ["web"]) })).toEqual([
+      "deploy@Release",
+      "lint@Web",
     ]);
-    expect(
-      skillEntries(rows, { globalOnly: true }).map((entry) => entry.key),
-    ).toEqual(["a"]);
+    expect(filter({ ids: scopeFilterIds(scopes, ["web", "billing"]) })).toEqual(
+      ["deploy@Release", "lint@Web", "deploy@Billing"],
+    );
   });
 
-  it("searches name and description and filters by scope", () => {
-    const entries = skillEntries(
-      [skill("a", release, "deploy", [web]), skill("b", web, "lint")],
-      { globalOnly: false },
-    );
+  it("combines the scope filter, the search and Global", () => {
+    expect(filter({ query: " DEPLOY " })).toEqual([
+      "deploy@Release",
+      "deploy@Billing",
+    ]);
+    expect(filter({ globalOnly: true })).toEqual(["deploy@Release"]);
     expect(
-      filterSkills(entries, undefined, " DEPLOY ").map((entry) => entry.key),
-    ).toEqual(["a", `a/${WEB}`]);
+      filter({
+        ids: scopeFilterIds(scopes, ["billing"]),
+        query: "deploy",
+        globalOnly: true,
+      }),
+    ).toEqual(["deploy@Release"]);
+  });
+});
+
+describe("sortSkills", () => {
+  const rows = [
+    { ...skill("a", web, "lint"), updatedAt: new Date(1) },
+    { ...skill("b", web, "deploy"), updatedAt: new Date(3) },
+    { ...skill("c", billing, "deploy"), updatedAt: new Date(2) },
+  ];
+
+  it("sorts by each column and breaks ties by name and owner", () => {
+    expect(names(sortSkills(rows, { key: "name", direction: "asc" }))).toEqual([
+      "deploy@Billing",
+      "deploy@Web",
+      "lint@Web",
+    ]);
     expect(
-      filterSkills(entries, scopeFilterIds(scopes, ["web"]), "").map(
-        (entry) => entry.key,
-      ),
-    ).toEqual([`a/${WEB}`, "b"]);
+      names(sortSkills(rows, { key: "scope", direction: "desc" })),
+    ).toEqual(["deploy@Web", "lint@Web", "deploy@Billing"]);
     expect(
-      filterSkills(entries, scopeFilterIds(scopes, ["billing"]), ""),
-    ).toEqual([]);
+      names(sortSkills(rows, { key: "updated", direction: "desc" })),
+    ).toEqual(["deploy@Web", "deploy@Billing", "lint@Web"]);
+  });
+});
+
+describe("summarizeUsedBy", () => {
+  const { usedBy } = skill("a", release, "deploy", [web, billing, release]);
+
+  it("names the filtered scopes first and counts the rest", () => {
+    expect(summarizeUsedBy(usedBy, undefined)).toEqual({
+      names: ["Web"],
+      more: 2,
+    });
+    expect(
+      summarizeUsedBy(usedBy, scopeFilterIds(scopes, ["billing", "release"])),
+    ).toEqual({ names: ["Billing", "Release"], more: 1 });
   });
 });

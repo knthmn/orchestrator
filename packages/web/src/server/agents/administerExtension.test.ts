@@ -1,3 +1,6 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
 import { isNotNull } from "drizzle-orm";
 import {
   afterAll,
@@ -55,6 +58,22 @@ const ADMIN_TOOLS = [
 ];
 
 const script = new Map<string, FakeToolCall[]>();
+
+async function createSkill(
+  cradle: Cradle,
+  scope: { id: string; slug: string },
+  name: string,
+  description: string,
+) {
+  const dir = join(cradle.skills.scopeDir(scope.id), name);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    join(dir, "SKILL.md"),
+    `---\nname: ${name}\ndescription: ${description}\n---\n`,
+  );
+  await cradle.skills.saveFromDisk(scope.id, name, null);
+  return (await cradle.skills.get({ scope: scope.slug, name }))._unsafeUnwrap();
+}
 
 describe("administrator tools", () => {
   const { getContainer } = useTestDependencies();
@@ -811,16 +830,12 @@ describe("administrator tools", () => {
     const web = (
       await cradle.scopes.create({ name: "Web" }, ann)
     )._unsafeUnwrap();
-    const skill = (
-      await cradle.skills.create(
-        {
-          scopeId: release.id,
-          name: "checklist",
-          description: "Cut a release.",
-        },
-        "user-1",
-      )
-    )._unsafeUnwrap();
+    const skill = await createSkill(
+      cradle,
+      release,
+      "checklist",
+      "Cut a release.",
+    );
     const ref = { scope: release.slug, name: "checklist" };
     script.set("publish", [{ name: "publish_skill", arguments: ref }]);
     script.set("unpublish", [{ name: "unpublish_skill", arguments: ref }]);
@@ -863,12 +878,7 @@ describe("administrator tools", () => {
     const web = (
       await cradle.scopes.create({ name: "Docs" }, ann)
     )._unsafeUnwrap();
-    const skill = (
-      await cradle.skills.create(
-        { scopeId: release.id, name: "notes", description: "Notes." },
-        "user-1",
-      )
-    )._unsafeUnwrap();
+    const skill = await createSkill(cradle, release, "notes", "Notes.");
     const ref = { scope: release.slug, name: "notes" };
 
     expect(
@@ -1011,12 +1021,7 @@ describe("administrator tools", () => {
     const user = (
       await cradle.scopes.create({ name: "User" }, ann)
     )._unsafeUnwrap();
-    const skill = (
-      await cradle.skills.create(
-        { scopeId: owner.id, name: "shared", description: "Shared." },
-        "user-1",
-      )
-    )._unsafeUnwrap();
+    const skill = await createSkill(cradle, owner, "shared", "Shared.");
     const ref = { scope: owner.slug, name: "shared" };
     (await cradle.skills.publish(ref, { userId: "user-1" }))._unsafeUnwrap();
     (
@@ -1067,12 +1072,7 @@ describe("administrator tools", () => {
     const other = (
       await cradle.scopes.create({ name: "Other" }, ann)
     )._unsafeUnwrap();
-    const skill = (
-      await cradle.skills.create(
-        { scopeId: owner.id, name: "guarded", description: "Guarded." },
-        "user-1",
-      )
-    )._unsafeUnwrap();
+    const skill = await createSkill(cradle, owner, "guarded", "Guarded.");
     const ref = { scope: owner.slug, name: "guarded" };
     const actor = { agentId: worker.id };
 

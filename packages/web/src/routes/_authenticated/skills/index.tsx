@@ -1,20 +1,20 @@
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
+import { useRef } from "react";
 import * as z from "zod";
 
 import { TableFooter } from "@/components/page/DataTable";
 import {
   clampPage,
   listSearchSchema,
+  nextListSort,
   scopeFilterSearch,
 } from "@/components/page/listSearch";
 import {
   EmptyState,
   ErrorState,
   InlineError,
-  SkeletonRows,
 } from "@/components/page/ListStates";
 import { ListSearch, ListToolbar } from "@/components/page/ListToolbar";
 import { Page, PageHeader } from "@/components/page/Page";
@@ -22,32 +22,21 @@ import { useStableOrder } from "@/components/page/useStableOrder";
 import { ScopeLink } from "@/components/scope/ScopeLink";
 import { Button } from "@/components/ui/button";
 import { MultiScopePicker } from "@/components/ui/scope-picker";
-import { SearchableSelect } from "@/components/ui/searchable-select";
 import {
   SKILLS_GUEST_PATH,
   type UnsavedSkillDto,
 } from "@/definitions/skill.defn";
 import { orpc } from "@/lib/orpc";
-import {
-  scopeFilterIds,
-  scopeIdsForSlugs,
-  scopeSlugList,
-  sortedScopes,
-} from "@/lib/scopes";
+import { scopeFilterIds, scopeIdsForSlugs, scopeSlugList } from "@/lib/scopes";
 
-import { CreateSkillDialog } from "./-skill/CreateSkillDialog";
 import { FilterToggle } from "./-skill/FilterToggle";
-import { ScopeGroups } from "./-skill/ScopeGroups";
-import {
-  filterSkills,
-  type SkillEntry,
-  skillEntries,
-} from "./-skill/skillList";
+import { filterSkills, skillSortKeys, sortSkills } from "./-skill/skillList";
+import { SkillTable, SkillTableSkeleton } from "./-skill/SkillTable";
 import { useSkillProblemText } from "./-skill/useSkillProblemText";
 
 export const Route = createFileRoute("/_authenticated/skills/")({
   component: SkillsPage,
-  validateSearch: listSearchSchema(["name", "updated"]).extend({
+  validateSearch: listSearchSchema(skillSortKeys).extend({
     scope: scopeFilterSearch,
     global: z.literal(true).optional().catch(undefined),
   }),
@@ -60,16 +49,19 @@ function SkillsPage() {
   const scopes = scopeList.data?.scopes;
   const navigate = useNavigate();
   const search = Route.useSearch();
-  const [creating, setCreating] = useState(false);
+  const tableRef = useRef<HTMLTableElement>(null);
   const scopeIds = scopeIdsForSlugs(scopes ?? [], search.scope ?? []);
-  const allSkills = list.data?.skills ?? [];
   const ids = scopeFilterIds(scopes ?? [], search.scope);
   const globalOnly = search.global === true;
-  const skills = filterSkills(
-    skillEntries(allSkills, { globalOnly }),
+  const skills = filterSkills(list.data?.skills ?? [], {
     ids,
-    search.q ?? "",
-  );
+    query: search.q ?? "",
+    globalOnly,
+  });
+  const sort = {
+    key: search.sort ?? "name",
+    direction: search.dir ?? (search.sort === "updated" ? "desc" : "asc"),
+  } as const;
   const unsaved = (globalOnly ? [] : (list.data?.unsaved ?? [])).filter(
     (folder) =>
       (folder.scope === null
@@ -81,44 +73,23 @@ function SkillsPage() {
   );
   const stable = useStableOrder({
     rows: skills,
-    getId: (entry: SkillEntry) => entry.key,
-    sort: (rows) =>
-      rows.toSorted((a, b) => {
-        const order =
-          search.sort === "updated"
-            ? b.skill.updatedAt.getTime() - a.skill.updatedAt.getTime()
-            : a.skill.name.localeCompare(b.skill.name);
-        return order || a.key.localeCompare(b.key);
-      }),
-    orderKey: JSON.stringify([
-      search.q,
-      search.scope,
-      search.sort,
-      search.global,
-    ]),
+    getId: (skill) => skill.id,
+    sort: (rows) => sortSkills(rows, sort),
+    orderKey: JSON.stringify([search.q, search.scope, sort, search.global]),
   });
   const page = clampPage(search.page, skills.length, 30);
   const visible = stable.rows.slice((page - 1) * 30, page * 30);
   const setSearch = (update: Partial<typeof search>, replace = false) => {
     void navigate({ to: "/skills", search: { ...search, ...update }, replace });
   };
+  const mount = SKILLS_GUEST_PATH;
   const filtered = ids !== undefined || Boolean(search.q) || globalOnly;
 
   return (
-    <Page>
+    <Page className="max-w-7xl">
       <PageHeader
         title={<Trans>Skills</Trans>}
-        count={skills.length}
-        actions={
-          <Button
-            disabled={scopes === undefined}
-            onClick={() => {
-              setCreating(true);
-            }}
-          >
-            <Trans>Create skill</Trans>
-          </Button>
-        }
+        count={list.data === undefined ? undefined : skills.length}
       />
       <ListToolbar>
         <ListSearch
@@ -137,20 +108,6 @@ function SkillsPage() {
         >
           <Trans>Global</Trans>
         </FilterToggle>
-        <SearchableSelect<"name" | "updated">
-          variant="filter"
-          search={false}
-          required
-          label={t`Sort`}
-          value={search.sort ?? "name"}
-          options={[
-            { value: "name", label: t`Name` },
-            { value: "updated", label: t`Recently updated` },
-          ]}
-          onValueChange={(sort) => {
-            setSearch({ sort, page: undefined });
-          }}
-        />
         <MultiScopePicker
           className="w-60 max-w-full"
           scopes={scopes ?? []}
@@ -187,7 +144,7 @@ function SkillsPage() {
           isRetrying={list.isFetching || scopeList.isFetching}
         />
       ) : list.isPending || scopes === undefined ? (
-        <SkeletonRows label={t`Loading skills`} />
+        <SkillTableSkeleton />
       ) : skills.length === 0 && unsaved.length === 0 ? (
         <EmptyState
           title={
@@ -198,10 +155,8 @@ function SkillsPage() {
             )
           }
           description={
-            filtered ? (
-              <Trans>Change the search or filters.</Trans>
-            ) : (
-              <Trans>Create a skill to share a procedure with agents.</Trans>
+            filtered ? undefined : (
+              <Trans>Agents create skills in {mount}.</Trans>
             )
           }
           action={
@@ -212,14 +167,36 @@ function SkillsPage() {
                   void navigate({ to: "/skills", search: {} });
                 }}
               >
-                <Trans>Clear filters</Trans>
+                {ids === undefined && !globalOnly ? (
+                  <Trans>Clear search</Trans>
+                ) : (
+                  <Trans>Clear filters</Trans>
+                )}
               </Button>
             ) : undefined
           }
         />
       ) : (
         <>
-          <ScopeGroups entries={visible} scopes={scopes} />
+          {visible.length === 0 ? null : (
+            <SkillTable
+              skills={visible}
+              filterIds={ids}
+              sort={sort}
+              focusRef={tableRef}
+              onSort={(key) => {
+                const next =
+                  key === "updated" && sort.key !== "updated"
+                    ? ({ key, direction: "desc" } as const)
+                    : nextListSort(sort, key);
+                setSearch({
+                  sort: next.key,
+                  dir: next.direction,
+                  page: undefined,
+                });
+              }}
+            />
+          )}
           {skills.length === 0 ? null : (
             <TableFooter
               page={page}
@@ -230,30 +207,12 @@ function SkillsPage() {
               }}
               stale={stable.stale}
               onResort={stable.resort}
+              tableRef={tableRef}
             />
           )}
           {unsaved.length === 0 ? null : <UnsavedFolders folders={unsaved} />}
         </>
       )}
-      {creating && scopes !== undefined ? (
-        <CreateSkillDialog
-          scopes={scopes}
-          defaultScopeId={
-            (scopeIds.length === 1 ? scopeIds[0] : undefined) ??
-            sortedScopes(scopes)[0]?.id ??
-            ""
-          }
-          onClose={() => {
-            setCreating(false);
-          }}
-          onCreated={(skill) => {
-            void navigate({
-              to: "/skills/$scope/$name",
-              params: { scope: skill.scope.slug, name: skill.name },
-            });
-          }}
-        />
-      ) : null}
     </Page>
   );
 }
