@@ -29,6 +29,7 @@ The history lists 20 runs per page with their result, duration and error, and ca
 - A trigger has a unique **name** (lowercase with dashes), one or more **target** agents, a **schedule**, and either a **fixed message** or a **handler**.
 - A person trigger keeps the type it was created with. To switch between a fixed message and a handler, delete the trigger and create a new one; the name can be reused, but history, state and secrets start empty. An agent can switch its own triggers.
 - A schedule is a one-off time or a 5-field cron expression with an IANA time zone.
+- For one-off runs, pass `at` to `create_trigger` or `update_trigger` as an ISO date-time with `Z` or a UTC offset, such as `2027-03-14T17:00+11:00`. `time_zone` only changes how that time appears. For a delay, use `in_minutes` instead.
 - Triggers belong to no scope. There are two kinds:
   - An **agent trigger** is one an agent creates with `create_trigger`. It belongs to that agent, wakes only that agent and moves with it. Only that agent changes it; people and [administrators](administration.md) can view, pause, resume and delete it.
   - A **person trigger** is one a person creates in the dashboard. It belongs to no one, may wake agents of any scope, and only people change it; administrators can also view, pause, resume and delete it. Moving a target agent keeps it as a target.

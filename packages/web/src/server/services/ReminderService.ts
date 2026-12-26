@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 
 import { and, asc, eq, isNull, lte } from "drizzle-orm";
 import { err, ok, type Result } from "neverthrow";
-import * as z from "zod";
 
 import {
   type ReminderDto,
@@ -11,6 +10,8 @@ import {
 } from "@/definitions/reminder.defn";
 import type { Cradle } from "@/server/cradle";
 import { reminderTable } from "@/server/database/reminder.schema";
+
+import { parseOneOffTime } from "./oneOffTime";
 
 type Deps = Pick<Cradle, "database" | "desks" | "logger">;
 
@@ -26,11 +27,6 @@ export type ReminderCancelError =
   | { type: "REMINDER_NOT_FOUND" }
   | { type: "REMINDER_DELIVERED" };
 
-const OffsetTime = z.union([
-  z.iso.datetime({ offset: true }),
-  z.iso.datetime({ offset: true, precision: -1 }),
-]);
-
 export function reminderTime(
   input: { at?: string | undefined; inMinutes?: number | undefined },
   now: Date,
@@ -38,15 +34,12 @@ export function reminderTime(
   if ((input.at === undefined) === (input.inMinutes === undefined)) {
     return err({ type: "ONE_TIME_REQUIRED" });
   }
-  let dueAt: Date;
-  if (input.at === undefined) {
-    dueAt = new Date(now.getTime() + (input.inMinutes ?? 0) * 60_000);
-  } else {
-    const at = OffsetTime.safeParse(input.at.trim());
-    if (!at.success) return err({ type: "INVALID_TIME" });
-    dueAt = new Date(at.data);
-  }
-  if (Number.isNaN(dueAt.getTime())) return err({ type: "INVALID_TIME" });
+  const dueAt =
+    input.at === undefined
+      ? new Date(now.getTime() + (input.inMinutes ?? 0) * 60_000)
+      : parseOneOffTime(input.at);
+  if (dueAt === undefined || Number.isNaN(dueAt.getTime()))
+    return err({ type: "INVALID_TIME" });
   if (dueAt <= now) return err({ type: "TIME_IN_PAST" });
   if (dueAt.getTime() - now.getTime() > REMINDER_MAX_MINUTES * 60_000) {
     return err({ type: "TIME_TOO_FAR" });

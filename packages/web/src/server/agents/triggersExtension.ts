@@ -29,6 +29,7 @@ import {
 } from "@/definitions/trigger.defn";
 import type { Cradle } from "@/server/cradle";
 import type { AgentRow, AgentService } from "@/server/services/AgentService";
+import { parseOneOffTime } from "@/server/services/oneOffTime";
 import { administers } from "@/server/services/scopeAuthority";
 import {
   type Trigger,
@@ -47,6 +48,7 @@ import {
 } from "@/server/triggers/webhookFormat";
 import { sharedEnv } from "@/shared-env";
 
+import { atParameter, INVALID_AT } from "./atParameter";
 import { sessionAgent } from "./sessionAgent";
 import { failure, json, notAdministrator, text } from "./toolResults";
 
@@ -84,12 +86,7 @@ const nameParameter = Type.String({
 });
 
 const scheduleParameters = {
-  at: Type.Optional(
-    Type.String({
-      description:
-        "A one-off time as an ISO date-time with a time zone offset, such as 2026-03-14T17:00:00+11:00.",
-    }),
-  ),
+  at: atParameter,
   in_minutes: Type.Optional(
     Type.Number({
       minimum: 1,
@@ -665,10 +662,8 @@ function scheduleFrom(
   ).length;
   if (given > 1) return "Give only one of at, in_minutes and cron.";
   if (args.at !== undefined) {
-    const runAt = new Date(args.at);
-    if (Number.isNaN(runAt.getTime())) {
-      return "at must be an ISO date-time, such as 2026-03-14T17:00:00+11:00.";
-    }
+    const runAt = parseOneOffTime(args.at);
+    if (runAt === undefined) return INVALID_AT;
     return {
       type: "once",
       runAt: runAt.toISOString(),
