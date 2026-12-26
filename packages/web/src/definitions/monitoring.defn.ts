@@ -103,7 +103,6 @@ export const MonitoringDto = z.object({
   freshness: z.object({
     pendingSources: z.number(),
     oldestPendingAt: z.date().nullable(),
-    importPending: z.boolean(),
     provisional: z.boolean(),
     droppedGaugeSamples: z.number(),
   }),

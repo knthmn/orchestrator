@@ -165,7 +165,6 @@ function sparks(metric: string, agentIds: string[]) {
     freshness: {
       pendingSources: 0,
       oldestPendingAt: null,
-      importPending: false,
       provisional: false,
       droppedGaugeSamples: 0,
     },

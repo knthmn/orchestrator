@@ -18,7 +18,6 @@ import type { GmailInboundService } from "@/server/services/GmailInboundService"
 import type { IntegrationClis } from "@/server/services/IntegrationCliService";
 import type { IntegrationEventService } from "@/server/services/IntegrationEventService";
 import type { IntegrationService } from "@/server/services/IntegrationService";
-import type { MetricsImportService } from "@/server/services/MetricsImportService";
 import type { MetricsRepository } from "@/server/services/MetricsRepository";
 import type { MetricsSampler } from "@/server/services/MetricsSampler";
 import type { MetricsService } from "@/server/services/MetricsService";
@@ -26,6 +25,7 @@ import type { ModelCatalogService } from "@/server/services/ModelCatalogService"
 import type { ModelPoolsService } from "@/server/services/ModelPoolsService";
 import type { ModelProvidersService } from "@/server/services/ModelProvidersService";
 import type { ModelQuotaService } from "@/server/services/ModelQuotaService";
+import type { ModelUsageService } from "@/server/services/ModelUsageService";
 import type { MonitoringService } from "@/server/services/MonitoringService";
 import type { OAuthService } from "@/server/services/OAuthService";
 import type { OrganizationService } from "@/server/services/OrganizationService";
@@ -48,7 +48,7 @@ export type Cradle = {
   metricsRepository: MetricsRepository;
   metrics: MetricsService;
   metricsSampler: MetricsSampler;
-  metricsImport: MetricsImportService;
+  modelUsage: ModelUsageService;
   logger: Logger;
   database: Drizzle;
   email: EmailAdapter;

@@ -1,7 +1,10 @@
+import { sql } from "drizzle-orm";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import type { Observation } from "@/server/metrics/types";
 import { useTestDependencies } from "@/server/testUtils";
+
+import { MetricsService } from "./MetricsService";
 
 function gauge(
   at: number,
@@ -20,6 +23,46 @@ function gauge(
 
 describe("MetricsService", () => {
   const { getContainer } = useTestDependencies();
+
+  it("does not read desk history on startup, while idle or for freshness", async () => {
+    const { database, logger, metricsRepository } = getContainer().cradle;
+    const now = Date.now();
+    const trace = vi.spyOn(logger, "trace");
+    const service = new MetricsService({ metricsRepository, logger });
+    try {
+      service.start();
+      await service.stop();
+      service.start();
+      await service.stop();
+      const result = (
+        await service.read(
+          {
+            metric: "tokens_input",
+            from: now - 60_000,
+            to: now,
+            groupBy: "total",
+            aggregation: "sum",
+          },
+          now,
+        )
+      )._unsafeUnwrap();
+      expect(result.freshness).toEqual({
+        pendingSources: 0,
+        oldestPendingAt: null,
+        provisional: false,
+        droppedGaugeSamples: 0,
+      });
+      await database.execute(sql`select 1 as marker`);
+      const queries = trace.mock.calls.map(([value]) => JSON.stringify(value));
+      expect(queries.some((query) => query.includes("metric_source"))).toBe(
+        true,
+      );
+      expect(queries.some((query) => query.includes("marker"))).toBe(true);
+      expect(queries.filter((query) => query.includes("durable_"))).toEqual([]);
+    } finally {
+      trace.mockRestore();
+    }
+  });
 
   it("merges time samples within series then sums series, and does not duplicate a flush", async () => {
     const { metrics } = getContainer().cradle;

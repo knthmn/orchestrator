@@ -21,7 +21,6 @@ import type {
   SourcePayload,
 } from "../metrics/types";
 import { agentTable } from "./agent.schema";
-import { durableSessionTable } from "./durable.schema";
 
 export const metricSeriesTable = snakeCase.table(
   "metric_series",
@@ -112,43 +111,5 @@ export const metricSourceTable = snakeCase.table(
       sql`${table.sourceKind} in ('gauge', 'model_result')`,
     ),
     check("metric_source_key_check", sql`length(${table.sourceKey}) > 0`),
-  ],
-);
-
-export const metricImportCursorTable = snakeCase.table(
-  "metric_import_cursor",
-  {
-    importVersion: integer().notNull(),
-    durableSessionKey: integer()
-      .notNull()
-      .references(() => durableSessionTable.key, { onDelete: "restrict" }),
-    throughCommitSeq: bigint({ mode: "number" }).notNull(),
-    throughEntryId: bigint({ mode: "number" }).notNull(),
-    initialHighWaterSeq: bigint({ mode: "number" }).notNull(),
-    completedAt: timestamp({ withTimezone: true }),
-    status: varchar({ length: 32 })
-      .$type<"pending" | "running" | "complete" | "error">()
-      .notNull(),
-    errorCode: varchar({ length: 64 }).$type<
-      | "invalid_metadata"
-      | "missing_attribution"
-      | "missing_timestamp"
-      | "storage_error"
-    >(),
-  },
-  (table) => [
-    primaryKey({ columns: [table.importVersion, table.durableSessionKey] }),
-    check(
-      "metric_import_cursor_position_check",
-      sql`${table.importVersion} > 0 and ${table.throughCommitSeq} >= 0 and ${table.throughEntryId} >= 0 and ${table.initialHighWaterSeq} >= 0`,
-    ),
-    check(
-      "metric_import_cursor_status_check",
-      sql`${table.status} in ('pending', 'running', 'complete', 'error')`,
-    ),
-    check(
-      "metric_import_cursor_error_check",
-      sql`${table.errorCode} in ('invalid_metadata', 'missing_attribution', 'missing_timestamp', 'storage_error')`,
-    ),
   ],
 );

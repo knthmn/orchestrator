@@ -42,7 +42,6 @@ import {
   metricSeriesTable,
   metricBucketTable,
   metricSourceTable,
-  metricImportCursorTable,
 } from "./metrics.schema";
 import {
   modelConnectionTable,
@@ -75,7 +74,6 @@ export const schema = {
   metricSeries: metricSeriesTable,
   metricBucket: metricBucketTable,
   metricSource: metricSourceTable,
-  metricImportCursor: metricImportCursorTable,
   user: userTable,
   account: accountTable,
   verification: verificationTable,
