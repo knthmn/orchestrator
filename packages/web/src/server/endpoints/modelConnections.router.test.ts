@@ -22,6 +22,7 @@ import {
   type FakeEndpoint,
   startFakeEndpoint,
 } from "@/server/testFakeEndpoint";
+import { oversizedBody } from "@/server/testOversizedBody";
 import { useTestDependencies } from "@/server/testUtils";
 
 const model: EndpointModel = {
@@ -72,6 +73,7 @@ describe("modelConnections router, endpoints", () => {
   });
 
   afterEach(async () => {
+    vi.unstubAllGlobals();
     await endpoint.close();
     await other.close();
   });
@@ -228,6 +230,30 @@ describe("modelConnections router, endpoints", () => {
     expect(withoutKey).toEqual({ ok: true, ids: ["llama", "qwen"] });
     expect(withKey).toEqual({ ok: true, ids: ["llama", "qwen"] });
     expect(savedKeyHeaders()).toEqual([undefined, "Bearer typed-key"]);
+  });
+
+  it("reports an oversized model list even if cancellation fails", async () => {
+    vi.stubGlobal("fetch", () =>
+      Promise.resolve(new Response(oversizedBody(1024 * 1024))),
+    );
+    const result = await call(
+      router.listEndpointModels,
+      { baseUrl: endpoint.baseUrl },
+      context(),
+    );
+    expect(result).toEqual({ ok: false, reason: "tooLarge", detail: null });
+  });
+
+  it("replaces malformed UTF-8 in an endpoint model list", async () => {
+    const body = new TextEncoder().encode('{"data":[{"id":"model-?"}]}');
+    body[body.indexOf(0x3f)] = 0xff;
+    vi.stubGlobal("fetch", () => Promise.resolve(new Response(body)));
+    const result = await call(
+      router.listEndpointModels,
+      { baseUrl: endpoint.baseUrl },
+      context(),
+    );
+    expect(result).toEqual({ ok: true, ids: ["model-\ufffd"] });
   });
 
   it("does not follow a redirect when it loads models", async () => {

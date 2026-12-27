@@ -82,7 +82,11 @@ describe("IntegrationCliService", () => {
 
   function service(
     clis: IntegrationCli[],
-    options: { arch?: "x64" | "arm64"; now?: () => number } = {},
+    options: {
+      arch?: "x64" | "arm64";
+      now?: () => number;
+      fetch?: CliFetch;
+    } = {},
   ) {
     return new IntegrationCliService(
       {
@@ -326,6 +330,24 @@ describe("IntegrationCliService", () => {
     expect(existsSync(mounted("tool"))).toBe(false);
   });
 
+  it.each([
+    { body: null, reason: "the download is empty" },
+    { body: "", reason: "the download has SHA-256" },
+  ])(
+    "distinguishes a missing body from an empty download: $reason",
+    async ({ body, reason }) => {
+      const { cli } = archiveCli("tool", {
+        x64: fakeElf("x64"),
+        arm64: fakeElf("arm64"),
+      });
+      const clis = service([cli], {
+        fetch: () => Promise.resolve(new Response(body)),
+      });
+      await clis.start();
+      expect((await clis.ready("tool"))._unsafeUnwrapErr()).toContain(reason);
+    },
+  );
+
   it("stops reading a download that exceeds the size limit", async () => {
     const { cli } = archiveCli("tool", {
       x64: fakeElf("x64"),
@@ -340,18 +362,13 @@ describe("IntegrationCliService", () => {
               pulled++;
               controller.enqueue(new Uint8Array(16 * 1024 * 1024));
             },
+            cancel() {
+              throw new Error("Cancellation failed");
+            },
           }),
         ),
       );
-    const clis = new IntegrationCliService(
-      {
-        dataDir,
-        runner,
-        logger: pino({ level: "silent" }),
-        integrationKinds: [kindWith(cli)],
-      },
-      { fetch: endless, arch: "x64" },
-    );
+    const clis = service([cli], { fetch: endless });
     await clis.start();
 
     expect((await clis.ready("tool"))._unsafeUnwrapErr()).toContain(

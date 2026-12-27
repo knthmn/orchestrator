@@ -22,6 +22,7 @@ import type {
   TriggerResponse,
   TriggerRunStatus,
 } from "@/definitions/trigger.defn";
+import { readLimitedBody } from "@/lib/readLimitedBody";
 import type { Cradle } from "@/server/cradle";
 import {
   triggerRunTable,
@@ -129,7 +130,7 @@ export class WebhookService {
       await this.#refused(trigger.id, "too large", now);
       return err({ type: "BODY_TOO_LARGE" });
     }
-    const body = await readLimited(input.body, webhook.maxBodyBytes);
+    const body = await readLimitedBody(input.body, webhook.maxBodyBytes);
     if (body === undefined) {
       await this.#refused(trigger.id, "too large", now);
       return err({ type: "BODY_TOO_LARGE" });
@@ -441,31 +442,4 @@ export function toHandlerRequest(row: WebhookRequestRow): HandlerRequest {
     headers: row.headers,
     body: new Uint8Array(row.body),
   };
-}
-
-export async function readLimited(
-  body: ReadableStream<Uint8Array> | null,
-  max: number,
-): Promise<Uint8Array | undefined> {
-  if (body === null) return new Uint8Array();
-  const reader = body.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > max) {
-      await reader.cancel();
-      return undefined;
-    }
-    chunks.push(value);
-  }
-  const bytes = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return bytes;
 }

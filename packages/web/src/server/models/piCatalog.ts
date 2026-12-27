@@ -10,6 +10,7 @@ import { getBuiltinModelDataGeneratedAt } from "@earendil-works/pi-ai/providers/
 import * as z from "zod";
 
 import type { BuiltinConnectionKind } from "@/definitions/modelConnection.defn";
+import { readLimitedBody } from "@/lib/readLimitedBody";
 import { BUILTIN_SUPPLIERS } from "@/server/models/builtinSuppliers";
 
 const MAX_BYTES = 2 * 1024 * 1024;
@@ -211,23 +212,11 @@ function validatedModels(
 }
 
 async function readBody(response: Response): Promise<unknown> {
-  const reader = response.body?.getReader();
-  if (!reader) throw new InvalidCatalog();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > MAX_BYTES) {
-      await reader.cancel();
-      throw new InvalidCatalog();
-    }
-    chunks.push(value);
-  }
+  const bytes = await readLimitedBody(response.body, MAX_BYTES);
+  if (bytes === undefined) throw new InvalidCatalog();
   try {
     return JSON.parse(
-      new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)),
+      new TextDecoder("utf-8", { fatal: true }).decode(bytes),
     ) as unknown;
   } catch {
     throw new InvalidCatalog();
