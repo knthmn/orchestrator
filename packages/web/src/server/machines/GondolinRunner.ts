@@ -90,7 +90,7 @@ export class GondolinRunner implements Runner {
     const owned = this.#machines.get(owner);
     if (owned === undefined) return;
     await owned.machine.close();
-    owned.connection.close();
+    await owned.connection.close();
     if (this.#machines.get(owner) === owned) this.#machines.delete(owner);
     this.#stats.delete(owner);
   }
@@ -109,7 +109,7 @@ export class GondolinRunner implements Runner {
       this.#stats.delete(owner);
       if (owned !== undefined) {
         await owned.machine.close();
-        owned.connection.close();
+        await owned.connection.close();
       }
       await rm(files.rootDisk, { force: true });
       await rm(files.orphanedRootDisk, { force: true });
@@ -187,7 +187,7 @@ export class GondolinRunner implements Runner {
     this.#closing ??= Promise.all(
       [...this.#machines.values()].map(async ({ machine, connection }) => {
         await machine.close();
-        connection.close();
+        await connection.close();
       }),
     ).then(() => undefined);
     return this.#closing;
@@ -232,7 +232,11 @@ export class GondolinRunner implements Runner {
     if (this.#closing !== undefined) void machine.close();
     const owned = {
       machine,
-      connection: new MachineConnection(machine, this.deps.daemonCommand),
+      connection: new MachineConnection(
+        machine,
+        logger,
+        this.deps.daemonCommand,
+      ),
     };
     this.#machines.set(owner, owned);
     this.#startSampler();

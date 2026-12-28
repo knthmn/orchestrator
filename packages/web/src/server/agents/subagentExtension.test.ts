@@ -457,7 +457,9 @@ describe("subagent tool", () => {
     });
     await eventually(() => held.has("busy")).toBe(true);
     held.get("background job")?.();
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await eventually(async () =>
+      (await cradle.agentSessions.queued(lead.deskSessionId))._unsafeUnwrap(),
+    ).toHaveLength(1);
     const deskRequests = endpoint.bodies.filter(
       (body) => subagentName(body) === undefined,
     ).length;

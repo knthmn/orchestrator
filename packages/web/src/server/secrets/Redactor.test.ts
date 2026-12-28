@@ -1,4 +1,12 @@
-import { describe, expect, it } from "vite-plus/test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import type { ToolExecutionApi } from "@earendil-works/pi-durable";
+import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
+import { createBashTool } from "@earendil-works/pi-durable/tools";
+import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
 import { Redactor } from "@/server/secrets/Redactor";
 
@@ -86,6 +94,49 @@ describe("Redactor", () => {
       output: [{ type: "text", text: "[secret github]" }],
       details: { nested: ["[secret github]"] },
       diagnostics: [{ severity: "warn", message: "[secret github]" }],
+    });
+  });
+
+  it("keeps the unredacted output file of bash from calling tools", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "redactor-"));
+    vi.stubEnv("TMPDIR", dir);
+    onTestFinished(async () => {
+      vi.unstubAllEnvs();
+      await rm(dir, { recursive: true, force: true });
+    });
+    const target = redactor({ github: "ghp_secret" });
+    const tool = target.tool(createBashTool({ maxLines: 5 }));
+    const lines: string[] = [];
+    const env = new NodeExecutionEnv({ cwd: process.cwd() });
+    const api = {
+      caller: "tools",
+      env,
+      outputWindow: { maxBytes: 50_000, maxLines: 5 },
+      output: (chunk: string | Uint8Array) => {
+        lines.push(
+          typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk),
+        );
+      },
+      retainedOutput: () => ({
+        text: lines.join("").split("\n").slice(-5).join("\n"),
+        truncated: true,
+      }),
+      diagnostic: () => {},
+    } as unknown as ToolExecutionApi;
+
+    const result = await tool.execute(
+      { command: "for i in $(seq 50); do echo $i ghp_secret; done" },
+      api,
+      BACKGROUND_CONTEXT,
+    );
+
+    expect(result).toMatchObject({
+      structuredOutput: {
+        output:
+          [47, 48, 49, 50].map((line) => `${line} [secret github]`).join("\n") +
+          "\n",
+        fullOutputPath: expect.stringContaining(dir) as string,
+      },
     });
   });
 });

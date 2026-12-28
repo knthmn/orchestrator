@@ -16,6 +16,7 @@ import {
   InboxDoc,
   type InboxState,
   type InputEntry,
+  LiveDoc,
   type LiveState,
   ProviderDoc,
   type SettledSubmissionRecord,
@@ -23,7 +24,7 @@ import {
 } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
-import { eq, ne, sql } from "drizzle-orm";
+import { and, eq, exists, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import { err, ok, type Result } from "neverthrow";
 
 import {
@@ -34,11 +35,16 @@ import {
   type InputDelivery,
   type QueuedInput,
 } from "@/definitions/agentSession.defn";
-import type { SubagentDto } from "@/definitions/subagent.defn";
+import {
+  SUBAGENT_REPORT_KIND,
+  type SubagentDto,
+} from "@/definitions/subagent.defn";
 import { listSubagents } from "@/server/agents/subagentExtension";
 import type { Cradle } from "@/server/cradle";
+import { agentTable } from "@/server/database/agent.schema";
 import {
   durableSessionTable,
+  durableSubmissionTable,
   durableTaskTable,
 } from "@/server/database/durable.schema";
 import { assertValidOwner } from "@/server/machines/paths";
@@ -107,7 +113,10 @@ export class AgentSessionService {
     string,
     Promise<Result<OpenSession, AgentSessionError>>
   >();
+  readonly #stopping = new Map<string, Promise<QueuedInput[]>>();
+  readonly #recovering = new Set<Conversation>();
   readonly #registry = createRegistry();
+  #closed = false;
   #resuming: Promise<void> | undefined;
   #retryResumeAt = 0;
   readonly #ownerChecked = new Set<string>();
@@ -243,7 +252,10 @@ export class AgentSessionService {
 
   /**
    * Stop the current answer. The answer keeps what it wrote so far, and the
-   * queued inputs are withdrawn and returned.
+   * queued inputs are withdrawn and returned. Inputs that arrive during the
+   * stop are answered after it, except in a `background` stop. A subagent
+   * report that arrives then is withdrawn, so that it does not start a run.
+   * Overlapping stops share one stop and its result.
    */
   async stop(
     sessionId: string,
@@ -251,26 +263,35 @@ export class AgentSessionService {
   ): Promise<Result<QueuedInput[], AgentSessionError>> {
     const opened = await this.#existing(sessionId);
     if (opened.isErr()) return err(opened.error);
-    const { harness, root } = opened.value;
-    const queued = await queuedInputs(harness, root);
-    await root.abort(
-      context,
-      options.background === true ? { background: true } : undefined,
-    );
-    // A run that started between the read and the abort may have placed some.
-    const withdrawn = await Promise.all(
-      queued.map(async (item) => {
-        const submission = await harness.submission(
-          item.submissionId as SubmissionId,
-          context,
-        );
-        const record = await submission?.status(context);
-        return record?.status === "unanswered" && record.entry === undefined
-          ? [item]
-          : [];
-      }),
-    );
-    return ok(withdrawn.flat());
+    const { root } = opened.value;
+    if (options.background === true) {
+      const { withdrawn } = await root.abort(context, { background: true });
+      return ok(rootInputs(withdrawn, root));
+    }
+    let stopping = this.#stopping.get(sessionId);
+    if (stopping === undefined) {
+      stopping = this.#stopAnswer(sessionId, root).finally(() => {
+        this.#stopping.delete(sessionId);
+      });
+      this.#stopping.set(sessionId, stopping);
+    }
+    return ok(await stopping);
+  }
+
+  async #stopAnswer(
+    sessionId: string,
+    root: Conversation,
+  ): Promise<QueuedInput[]> {
+    const { withdrawn } = await root.abort(context);
+    try {
+      await settleLateInputs(root);
+    } catch (error) {
+      this.deps.logger.error(
+        { err: error, sessionId },
+        "Could not handle the inputs that arrived during a stop",
+      );
+    }
+    return rootInputs(withdrawn, root);
   }
 
   async subagents(
@@ -376,14 +397,47 @@ export class AgentSessionService {
   }
 
   async resumeInterrupted(): Promise<boolean> {
-    const rows = await this.deps.database
-      .selectDistinct({ id: durableSessionTable.id })
+    const { database } = this.deps;
+    const rows = await database
+      .select({ id: durableSessionTable.id })
       .from(durableSessionTable)
-      .innerJoin(
-        durableTaskTable,
-        eq(durableTaskTable.sessionKey, durableSessionTable.key),
+      .leftJoin(
+        agentTable,
+        eq(agentTable.deskSessionId, durableSessionTable.id),
       )
-      .where(ne(durableTaskTable.status, "terminal"));
+      .where(
+        or(
+          exists(
+            database
+              .select({ id: durableTaskTable.id })
+              .from(durableTaskTable)
+              .where(
+                and(
+                  eq(durableTaskTable.sessionKey, durableSessionTable.key),
+                  ne(durableTaskTable.status, "terminal"),
+                ),
+              ),
+          ),
+          and(
+            isNull(agentTable.archivedAt),
+            exists(
+              database
+                .select({ id: durableSubmissionTable.id })
+                .from(durableSubmissionTable)
+                .where(
+                  and(
+                    eq(
+                      durableSubmissionTable.sessionKey,
+                      durableSessionTable.key,
+                    ),
+                    eq(durableSubmissionTable.status, "queued"),
+                  ),
+                ),
+            ),
+          ),
+        ),
+      );
+    if (this.#closed) return true;
     this.deps.logger.info(
       { sessions: rows.length },
       "Resuming interrupted agent sessions",
@@ -392,7 +446,10 @@ export class AgentSessionService {
       rows.map(async ({ id }) => {
         try {
           const opened = await this.#open(id);
-          if (opened.isOk()) return true;
+          if (opened.isOk()) {
+            void this.#settleInterruptedStop(id, opened.value);
+            return true;
+          }
           this.deps.logger.warn(
             { sessionId: id },
             "Could not resume an agent session another process holds",
@@ -407,6 +464,37 @@ export class AgentSessionService {
       }),
     );
     return resumed.every(Boolean);
+  }
+
+  /** Deliver the inputs that a restart during a stop left queued. */
+  async #settleInterruptedStop(
+    sessionId: string,
+    { root }: OpenSession,
+  ): Promise<void> {
+    if (this.#recovering.has(root)) return;
+    this.#recovering.add(root);
+    try {
+      await root.waitForIdle(context);
+      const [archived] = await this.deps.database
+        .select({ id: agentTable.id })
+        .from(agentTable)
+        .where(
+          and(
+            eq(agentTable.deskSessionId, sessionId),
+            isNotNull(agentTable.archivedAt),
+          ),
+        );
+      if (archived === undefined) await settleLateInputs(root);
+    } catch (error) {
+      if (!this.#sessions.has(sessionId)) return;
+      this.deps.logger.error(
+        { err: error, sessionId },
+        "Could not handle the inputs that an interrupted stop left",
+      );
+      this.#retryResumeLater();
+    } finally {
+      this.#recovering.delete(root);
+    }
   }
 
   async activity(sessionIds: readonly string[]): Promise<SessionActivity[]> {
@@ -521,6 +609,7 @@ export class AgentSessionService {
   }
 
   async close(): Promise<void> {
+    this.#closed = true;
     const sessions = [...this.#sessions.values()];
     this.#sessions.clear();
     await Promise.all(
@@ -672,17 +761,46 @@ async function queuedInputs(
 
 function inboxInputs(inbox: Readonly<InboxState> | undefined): QueuedInput[] {
   return (inbox?.items ?? []).flatMap((item) =>
-    item.mode === "write"
-      ? []
-      : [
-          {
-            submissionId: item.id,
-            text: contentText(item.content),
-            delivery: item.mode,
-            ...(item.entry === undefined ? {} : { entry: item.entry }),
-          },
-        ],
+    item.mode === "write" ? [] : [toQueuedInput(item)],
   );
+}
+
+type InboxInput = Exclude<InboxState["items"][number], { mode: "write" }>;
+
+async function settleLateInputs(root: Conversation): Promise<void> {
+  await root.commit(async (tx) => {
+    const live = await tx.doc(LiveDoc, root.id);
+    if (live.run !== undefined) return;
+    const inbox = await tx.doc(InboxDoc, root.id);
+    const inputs = inbox.items.filter((item) => item.mode !== "write");
+    if (inputs.some((item) => item.entry?.kind !== SUBAGENT_REPORT_KIND)) {
+      await root.admit(tx, { type: "continue" });
+      return;
+    }
+    if (inputs.length === 0) return;
+    for (const { id } of inputs) {
+      tx.settleSubmission(id, { status: "unanswered", reason: "aborted" });
+    }
+    inbox.items = inbox.items.filter((item) => item.mode === "write");
+  }, context);
+}
+
+function rootInputs(
+  withdrawn: Awaited<ReturnType<Conversation["abort"]>>["withdrawn"],
+  root: Conversation,
+): QueuedInput[] {
+  return withdrawn
+    .filter((item) => item.conversationId === root.id)
+    .map(toQueuedInput);
+}
+
+function toQueuedInput(item: InboxInput): QueuedInput {
+  return {
+    submissionId: item.id,
+    text: contentText(item.content),
+    delivery: item.mode,
+    ...(item.entry === undefined ? {} : { entry: item.entry }),
+  };
 }
 
 export function viewUpdate(
