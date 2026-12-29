@@ -10,8 +10,8 @@ import {
 } from "@/definitions/agentSession.defn";
 import {
   ATTACHMENTS_PER_MESSAGE,
-  AttachmentDto,
   AttachmentId,
+  MessageAttachment,
 } from "@/definitions/attachment.defn";
 import { ExternalUser } from "@/definitions/integration.defn";
 
@@ -72,7 +72,7 @@ export const QuotedMessage = z.object({
   from: DeskMessageSender,
   sentAt: z.iso.datetime(),
   text: z.string(),
-  attachments: z.array(AttachmentDto).exactOptional(),
+  attachments: z.array(MessageAttachment).exactOptional(),
   quotedIn: MessageId.exactOptional(),
 });
 export type QuotedMessage = z.infer<typeof QuotedMessage>;
@@ -83,7 +83,7 @@ export const DeskMessageData = z.object({
   sentAt: z.iso.datetime(),
   text: z.string().optional(),
   quotes: z.array(QuotedMessage).optional(),
-  attachments: z.array(AttachmentDto).optional(),
+  attachments: z.array(MessageAttachment).optional(),
   prefix: z.string().optional(),
 });
 export type DeskMessageData = z.infer<typeof DeskMessageData>;
@@ -100,6 +100,13 @@ function withoutPrefix(text: string, prefix: string | undefined): string {
   const head = `${prefix}\n\n`;
   return text.startsWith(head) ? text.slice(head.length) : text;
 }
+
+export const SentMessageDetails = z.object({
+  attachments: z.array(MessageAttachment),
+  text: z.string().exactOptional(),
+  quotes: z.array(z.string()).exactOptional(),
+});
+export type SentMessageDetails = z.infer<typeof SentMessageDetails>;
 
 export const DeskRef = z.object({ agentId: AgentId });
 export type DeskRef = z.infer<typeof DeskRef>;

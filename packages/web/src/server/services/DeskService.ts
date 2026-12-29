@@ -1,3 +1,4 @@
+import type { Context } from "@earendil-works/chord/context";
 import type {
   ConversationId,
   EntryId,
@@ -13,7 +14,10 @@ import type {
   ConversationHistory,
   QueuedInput,
 } from "@/definitions/agentSession.defn";
-import type { AttachmentDto } from "@/definitions/attachment.defn";
+import type {
+  AttachmentDto,
+  MessageAttachment,
+} from "@/definitions/attachment.defn";
 import {
   DESK_MESSAGE_KIND,
   DeskMessageData,
@@ -42,7 +46,11 @@ import {
 import { poolModel } from "@/server/models/pools";
 import type { AgentError, AgentRow } from "@/server/services/AgentService";
 import type { AgentSessionError } from "@/server/services/AgentSessionService";
-import type { AttachmentLinkError } from "@/server/services/AttachmentService";
+import type {
+  AgentFileError,
+  AttachmentLinkError,
+  StoredFile,
+} from "@/server/services/AttachmentService";
 import { administers } from "@/server/services/scopeAuthority";
 
 type Deps = Pick<
@@ -65,7 +73,18 @@ export type DeskError =
 export type DeskSendError =
   | DeskError
   | { type: "QUOTE_NOT_READABLE"; ids: MessageId[] }
-  | AttachmentLinkError;
+  | AttachmentLinkError
+  | AgentFileError
+  | { type: "NOT_DELIVERED"; messageId: MessageId };
+
+export type DeskSent = {
+  submissionId: number;
+  messageId: MessageId;
+  text: string;
+  quotes: MessageId[];
+  attachments: MessageAttachment[];
+  notShared: { messageId: MessageId; name: string }[];
+};
 
 export type SubagentError = DeskError | { type: "SUBAGENT_NOT_FOUND" };
 
@@ -75,8 +94,8 @@ export type DeskMessage = {
   requestId: string;
   from: DeskMessageSender;
   quotes?: number[] | undefined;
-  /** Uploads of the sending user. Only users attach files. */
   attachmentIds?: string[] | undefined;
+  files?: string[] | undefined;
   delivery?: DeskDelivery | undefined;
 };
 
@@ -84,6 +103,12 @@ const MAX_QUOTE_DEPTH = 10;
 const MAX_QUOTE_BLOCKS = 50;
 
 /** The desk of each agent: its one main session, where messages to the agent land. */
+class FilesRefused extends Error {
+  constructor(readonly refusal: AgentFileError) {
+    super(refusal.reason);
+  }
+}
+
 export class DeskService {
   readonly #configured = new Set<string>();
 
@@ -99,9 +124,8 @@ export class DeskService {
   async send(
     agentId: string,
     message: DeskMessage,
-  ): Promise<
-    Result<{ submissionId: number; messageId: MessageId }, DeskSendError>
-  > {
+    context?: Context,
+  ): Promise<Result<DeskSent, DeskSendError>> {
     const agent = await this.session(agentId);
     if (agent.isErr()) return err(agent.error);
     if (agent.value.archivedAt !== null) return err({ type: "AGENT_ARCHIVED" });
@@ -115,21 +139,48 @@ export class DeskService {
         });
       }
     }
-    const uploads =
-      message.from.type === "user"
-        ? await this.deps.attachments.ownUploads(
-            message.from.userId,
-            message.attachmentIds ?? [],
-          )
-        : ok([]);
-    if (uploads.isErr()) return err(uploads.error);
-    const row = await this.#record(agentId, message, quoteIds, uploads.value);
+    const recorded = await this.#recordWithFiles(
+      agentId,
+      message,
+      quoteIds,
+      context,
+    );
+    if (recorded.isErr()) return err(recorded.error);
+    const row = recorded.value;
     const id = formatMessageId(row.id);
-    const [quotes, attachments] = await Promise.all([
-      this.#quotes(row.quoteIds),
-      this.deps.attachments.forMessages([row.id]),
-    ]);
-    const files = attachments.get(row.id) ?? [];
+    const notDelivered = (error: unknown) => {
+      this.deps.logger.error(
+        { err: error, agentId, messageId: id },
+        "Could not deliver a recorded message",
+      );
+      return err({ type: "NOT_DELIVERED" as const, messageId: id });
+    };
+    try {
+      const sent = await this.#deliver(agent.value, message, row);
+      const failed =
+        sent.isErr() &&
+        sent.error.type !== "AGENT_ARCHIVED" &&
+        message.from.type === "agent";
+      return failed ? notDelivered(sent.error) : sent;
+    } catch (error) {
+      if (message.from.type !== "agent") throw error;
+      return notDelivered(error);
+    }
+  }
+
+  async #deliver(
+    agent: AgentRow,
+    message: DeskMessage,
+    row: typeof deskMessageTable.$inferSelect,
+  ): Promise<Result<DeskSent, DeskSendError>> {
+    const id = formatMessageId(row.id);
+    const files =
+      (await this.deps.attachments.forMessages([row.id])).get(row.id) ?? [];
+    await this.deps.attachments.share(
+      agent.id,
+      files.map((file) => file.id),
+    );
+    const quotes = await this.#quotes(agent.id, row.quoteIds);
     const data = {
       id,
       from: row.sender,
@@ -141,8 +192,11 @@ export class DeskService {
     const addresses = await this.deps.agents.addresses([
       row.sender,
       ...quotes.map((quote) => quote.from),
+      ...[files, ...quotes.map((quote) => quote.attachments ?? [])]
+        .flat()
+        .flatMap((file) => (file.origin === undefined ? [] : [file.origin])),
     ]);
-    const sent = await this.deps.agentSessions.send(agent.value.deskSessionId, {
+    const sent = await this.deps.agentSessions.send(agent.deskSessionId, {
       content: renderMessage({
         id,
         stamp: await this.#stampLine(id, row.sender, row.sentAt, addresses),
@@ -156,12 +210,68 @@ export class DeskService {
       entry: { kind: DESK_MESSAGE_KIND, data },
       whenBusy: message.delivery ?? "steer",
     });
-    const after = await this.deps.agents.get(agentId);
+    const after = await this.deps.agents.get(agent.id);
     if (after.isOk() && after.value.archivedAt !== null) {
       await this.stopDesk(after.value);
       return err({ type: "AGENT_ARCHIVED" });
     }
-    return sent.map(({ submissionId }) => ({ submissionId, messageId: id }));
+    return sent.map(({ submissionId }) => ({
+      submissionId,
+      messageId: id,
+      text: row.text,
+      quotes: row.quoteIds.map(formatMessageId),
+      attachments: files,
+      notShared: quotes.flatMap((quote) =>
+        (quote.attachments ?? [])
+          .filter((file) => file.notShared === true)
+          .map((file) => ({ messageId: quote.id, name: file.name })),
+      ),
+    }));
+  }
+
+  async #recordWithFiles(
+    agentId: string,
+    message: DeskMessage,
+    quoteIds: number[],
+    context: Context | undefined,
+  ): Promise<Result<typeof deskMessageTable.$inferSelect, DeskSendError>> {
+    if (message.from.type === "user") {
+      const uploads = await this.deps.attachments.ownUploads(
+        message.from.userId,
+        message.attachmentIds ?? [],
+      );
+      if (uploads.isErr()) return err(uploads.error);
+      return (
+        await this.#record(agentId, message, quoteIds, uploads.value)
+      ).map(({ row }) => row);
+    }
+    if (message.from.type !== "agent" || (message.files ?? []).length === 0) {
+      return (await this.#record(agentId, message, quoteIds, [])).map(
+        ({ row }) => row,
+      );
+    }
+    const existing = await this.recorded(agentId, message.requestId);
+    if (existing !== undefined) return ok(existing);
+    const files = await this.deps.attachments.fromAgent(
+      message.from.agentId,
+      message.files ?? [],
+      context,
+    );
+    if (files.isErr()) return err(files.error);
+    const { attachments, created } = files.value;
+    const row = await this.#record(
+      agentId,
+      message,
+      quoteIds,
+      attachments,
+      created,
+    );
+    if (row.isErr()) {
+      await this.deps.attachments.discard(created);
+      return err(row.error);
+    }
+    if (!row.value.inserted) await this.deps.attachments.discard(created);
+    return ok(row.value.row);
   }
 
   async #record(
@@ -169,8 +279,14 @@ export class DeskService {
     message: DeskMessage,
     quoteIds: number[],
     attachments: readonly AttachmentDto[],
-  ): Promise<typeof deskMessageTable.$inferSelect> {
-    const inserted = await this.deps.database.transaction(async (tx) => {
+    created: readonly StoredFile[] = [],
+  ): Promise<
+    Result<
+      { row: typeof deskMessageTable.$inferSelect; inserted: boolean },
+      DeskSendError
+    >
+  > {
+    const recording = this.deps.database.transaction(async (tx) => {
       const [row] = await tx
         .insert(deskMessageTable)
         .values({
@@ -191,11 +307,26 @@ export class DeskService {
         })
         .returning();
       if (row !== undefined) {
+        if (message.from.type === "agent") {
+          const added = await this.deps.attachments.recordCreated(
+            tx,
+            message.from.agentId,
+            created,
+          );
+          if (added.isErr()) throw new FilesRefused(added.error);
+        }
         await this.deps.attachments.link(tx, row.id, attachments);
       }
       return row;
     });
-    if (inserted !== undefined) return inserted;
+    let inserted: Awaited<typeof recording>;
+    try {
+      inserted = await recording;
+    } catch (error) {
+      if (error instanceof FilesRefused) return err(error.refusal);
+      throw error;
+    }
+    if (inserted !== undefined) return ok({ row: inserted, inserted: true });
     const [existing] = await this.deps.database
       .select()
       .from(deskMessageTable)
@@ -208,7 +339,25 @@ export class DeskService {
     if (existing === undefined) {
       throw new Error("A desk message vanished after a conflicting insert");
     }
-    return existing;
+    return ok({ row: existing, inserted: false });
+  }
+
+  async sentRequestId(
+    senderId: string,
+    recipientId: string,
+    messageId: number,
+  ): Promise<string | undefined> {
+    const [row] = await this.deps.database
+      .select({ requestId: deskMessageTable.requestId })
+      .from(deskMessageTable)
+      .where(
+        and(
+          eq(deskMessageTable.id, messageId),
+          eq(deskMessageTable.senderAgentId, senderId),
+          eq(deskMessageTable.recipientAgentId, recipientId),
+        ),
+      );
+    return row?.requestId;
   }
 
   async recorded(
@@ -244,7 +393,7 @@ export class DeskService {
     return ids.filter((id) => !readable.has(id));
   }
 
-  async #quotes(ids: number[]): Promise<QuotedMessage[]> {
+  async #quotes(agentId: string, ids: number[]): Promise<QuotedMessage[]> {
     const rows = new Map<number, typeof deskMessageTable.$inferSelect>();
     const quotes: QuotedMessage[] = [];
     const seen = new Set<number>();
@@ -280,9 +429,26 @@ export class DeskService {
     };
     await visit(ids, null, 1);
     const attachments = await this.deps.attachments.forMessages([...seen]);
+    const received = await this.deps.attachments.receivedIds(agentId, [
+      ...new Set([...attachments.values()].flat().map((file) => file.id)),
+    ]);
     return quotes.map((quote) => {
       const files = attachments.get(Number(quote.id.slice(1)));
-      return files === undefined ? quote : { ...quote, attachments: files };
+      if (files === undefined) return quote;
+      return {
+        ...quote,
+        attachments: files.map((file) =>
+          received.has(file.id)
+            ? file
+            : {
+                id: file.id,
+                name: file.name,
+                mimeType: file.mimeType,
+                size: file.size,
+                notShared: true as const,
+              },
+        ),
+      };
     });
   }
 

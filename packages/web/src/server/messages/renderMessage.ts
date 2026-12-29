@@ -1,8 +1,8 @@
 import { randomInt } from "node:crypto";
 
 import {
-  type AttachmentDto,
   attachmentGuestPath,
+  type MessageAttachment,
 } from "@/definitions/attachment.defn";
 import type {
   DeskMessageSender,
@@ -96,7 +96,7 @@ export function renderMessage(options: {
   id: MessageId;
   stamp: string;
   text: string;
-  attachments?: readonly AttachmentDto[] | undefined;
+  attachments?: readonly MessageAttachment[] | undefined;
   quotes: QuotedMessage[];
   addresses?: AgentAddresses;
   tag: string;
@@ -107,29 +107,42 @@ export function renderMessage(options: {
       escapeStampLines(text),
       `${id} ${options.tag}>>>`,
     ].join("\n");
+  const addresses = options.addresses ?? new Map();
   return [
     options.stamp,
     fenced(options.id, options.text),
-    ...attachmentLines(options.id, options.attachments),
+    ...attachmentLines(options.id, options.attachments, addresses),
     ...options.quotes.flatMap((quote) => [
-      quoteHeader(quote, options.addresses ?? new Map()),
+      quoteHeader(quote, addresses),
       fenced(quote.id, quote.text),
-      ...attachmentLines(quote.id, quote.attachments),
+      ...attachmentLines(quote.id, quote.attachments, addresses),
     ]),
   ].join("\n");
 }
 
 function attachmentLines(
   id: MessageId,
-  attachments: readonly AttachmentDto[] | undefined,
+  attachments: readonly MessageAttachment[] | undefined,
+  addresses: AgentAddresses,
 ): string[] {
   if (attachments === undefined || attachments.length === 0) return [];
   return [
     `[attachments of ${id}]`,
-    ...attachments.map(
-      (attachment) =>
-        `- ${oneLine(attachmentGuestPath(attachment))} (${oneLine(attachment.mimeType)}, ${formatSize(attachment.size)})`,
-    ),
+    ...attachments.map((attachment) => {
+      const shown =
+        attachment.notShared === true
+          ? attachment.name
+          : attachmentGuestPath(attachment);
+      const facts = [
+        oneLine(attachment.mimeType),
+        formatSize(attachment.size),
+        ...(attachment.origin === undefined
+          ? []
+          : [`first added by ${senderText(attachment.origin, addresses)}`]),
+        ...(attachment.notShared === true ? ["not shared with you"] : []),
+      ];
+      return `- ${oneLine(shown)} (${facts.join(", ")})`;
+    }),
   ];
 }
 

@@ -32,6 +32,8 @@ const deskErrors = {
 const sendErrors = {
   QUOTE_NOT_READABLE: { status: 403 },
   ATTACHMENT_NOT_FOUND: { status: 400 },
+  FILE_REFUSED: { status: 400 },
+  NOT_DELIVERED: { status: 503 },
 };
 
 const subagentErrors = {

@@ -94,9 +94,11 @@ const startTriggerScheduler = createServerOnlyFn(() => {
     );
   });
   void globalThis.stopTriggerScheduler?.();
+  container.cradle.attachments.start();
   container.cradle.triggerScheduler.start();
   container.cradle.gmailInbound.start();
   globalThis.stopTriggerScheduler = async () => {
+    container.cradle.attachments.stop();
     container.cradle.gmailInbound.stop();
     await Promise.all([
       container.cradle.triggerScheduler.stop(),
@@ -115,7 +117,6 @@ const containerInjectionMiddleware = createMiddleware().server(
   async ({ next }) => {
     if (!shutdownHookAdded) {
       shutdownHookAdded = true;
-      container.cradle.attachments.start();
       container.cradle.metrics.start();
       container.cradle.modelQuota.start();
       container.cradle.metricsSampler.start();
