@@ -1,6 +1,6 @@
 # Copied code
 
-Source: [`earendil-works/pi-claude-code`](https://github.com/earendil-works/pi-claude-code) at commit `d5b5e04`, `src/`. License: MIT (see `LICENSE`).
+Source: [`earendil-works/pi-claude-code`](https://github.com/earendil-works/pi-claude-code) at commit `53f46bb`, `src/`. License: MIT (see `LICENSE`).
 
 pi-claude-code sends pi-ai model requests through the Claude Code CLI (`claude -p`). The app builds one provider per Anthropic connection with `claudeCodeProvider()` from `factory.ts`, in `server/models/claudeCodeProvider.ts`. App behavior is set there through options, not by changing these files.
 
@@ -34,7 +34,7 @@ Not copied: `index.ts` and `provider.ts` (pi coding agent glue) and the tests.
 - `model-catalog.ts`: the fallback catalog is the model list Claude Code 2.1.309 reports, so model IDs saved earlier keep resolving. `getBundledClaudeCatalogRoutes()` exposes their routes for connections that retain a referenced bundled definition.
 - `billing.ts`, `inert-mcp.ts`, `claude-cli.ts`: texts no longer name Pi.
 - `turn-relay.ts`, `claude-cli.ts`, `stream.ts`: the relay keeps the `anthropic-ratelimit-unified-*` headers of the last upstream response, `runClaudeRequest` passes them to the new `onQuotaHeaders` option, also when the turn fails, and `streamClaudeCode()` stores them in a `claude-code.quota-headers` diagnostic for the app's quota adapter.
-- `transcript.ts`: `prepareFrames` and `prepareNativeTranscript` leave out of the replay an assistant message that Claude Code drops: text blocks that are all blank or `(no content)`, even alongside signed thinking, or a turn with neither text nor signed thinking. Tool calls are always kept. The user messages around it merge, as Claude Code merges them (upstream issue #30). The next turn after such an answer replays in a new Claude Code process, since the kept process holds the dropped answer. Replay uses the same blank-text check as the desk.
+- `transcript.ts`: `prepareFrames` and `prepareNativeTranscript` keep completed answers with tool calls intact. Otherwise, they use the desk's blank-text check to omit answers whose text blocks are all blank or `(no content)`, even alongside signed thinking. Answers without text blocks are kept only if they contain signed or redacted thinking. The user messages around an omitted answer merge, and the next turn replays in a fresh process.
 
 ## Updating
 
