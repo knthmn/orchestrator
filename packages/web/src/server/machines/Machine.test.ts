@@ -241,6 +241,34 @@ describe("Machine", () => {
     expect(mount).toEqual({ hostPath: "/data/attachments", readOnly: true });
   });
 
+  it("mounts a folder of the owner read-only after preparing it", async () => {
+    await addImage("image-a");
+    const prepared: string[] = [];
+    const machine = createMachine({
+      sharedMounts: () =>
+        new Map([
+          [
+            "/attachments",
+            {
+              hostPathOf: (owner: string) => `/data/views/${owner}`,
+              prepare: (owner: string) => {
+                prepared.push(`${owner} after ${String(driver.boots.length)}`);
+                return Promise.resolve();
+              },
+            },
+          ],
+        ]),
+    });
+
+    await machine.ensureRunning();
+
+    expect(prepared).toEqual(["agent-1 after 0"]);
+    expect(driver.boots[0]?.settings.mounts["/attachments"]).toEqual({
+      hostPath: "/data/views/agent-1",
+      readOnly: true,
+    });
+  });
+
   it("boots once for concurrent callers and prepares the machine", async () => {
     await addImage("image-a");
     settings = {

@@ -36,7 +36,12 @@ import {
   SAMPLE_COMMAND,
 } from "./machineStats.ts";
 import type { MachinePaths, OwnerPaths } from "./paths.ts";
-import { AGENT_WORK_PATH, isOverlayMount, type SharedMount } from "./Runner.ts";
+import {
+  AGENT_WORK_PATH,
+  isOverlayMount,
+  isOwnerMount,
+  type SharedMount,
+} from "./Runner.ts";
 import {
   type MachineSettings,
   readMachineSettings,
@@ -478,7 +483,9 @@ export class Machine {
     const shared: ReadonlyMap<string, SharedMount> =
       this.deps.sharedMounts?.() ?? new Map();
     for (const mount of shared.values()) {
-      if (isOverlayMount(mount)) await mount.prepare(owner);
+      if (isOverlayMount(mount) || isOwnerMount(mount)) {
+        await mount.prepare(owner);
+      }
     }
     const started = Date.now();
     const vm = await this.deps.driver.boot(source, {
@@ -665,6 +672,12 @@ function guestMounts(
                 ? {}
                 : { rewriting: mount.rewriting }),
             },
+          ];
+        }
+        if (isOwnerMount(mount)) {
+          return [
+            guestPath,
+            { hostPath: mount.hostPathOf(owner), readOnly: true },
           ];
         }
         return [
