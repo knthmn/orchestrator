@@ -69,7 +69,7 @@ const shape = (messages: Message[]) =>
   ]);
 
 describe("Claude Code replay frames", () => {
-  it("drops an empty answer and merges the user messages around it, as Claude Code does", () => {
+  it("drops an answer without visible text or tool calls and merges the user messages around it", () => {
     for (const empty of [
       assistant([{ type: "text", text: "(no content)" }]),
       assistant([{ type: "text", text: " (no content)\n" }]),
@@ -84,6 +84,15 @@ describe("Claude Code replay frames", () => {
       ]),
       withCarrier(assistant([]), [
         { type: "thinking", thinking: "hm", signature: "" },
+      ]),
+      withCarrier(assistant([]), [
+        { type: "thinking", thinking: "hm", signature: "sig" },
+      ]),
+      withCarrier(assistant([]), [
+        { type: "redacted_thinking", data: "synthetic" },
+      ]),
+      assistant([
+        { type: "thinking", thinking: "hm", thinkingSignature: "sig" },
       ]),
     ]) {
       expect(
@@ -102,20 +111,31 @@ describe("Claude Code replay frames", () => {
     }
   });
 
-  it("keeps answers that Claude Code keeps", () => {
-    for (const kept of [
-      assistant([
-        { type: "text", text: "hi" },
-        { type: "text", text: "(no content)" },
-      ]),
-      withCarrier(assistant([]), [
-        { type: "thinking", thinking: "hm", signature: "sig" },
-      ]),
-    ]) {
-      expect(
-        shape([user("one"), kept, user("two")]).map(([type]) => type),
-      ).toEqual(["user", "assistant", "user"]);
-    }
+  it("keeps signed thinking in an answer with visible text", () => {
+    const content = [
+      { type: "thinking", thinking: "hm", signature: "sig" },
+      { type: "text", text: "hi" },
+      { type: "text", text: "(no content)" },
+    ];
+    const frames = prepareFrames([
+      user("one"),
+      withCarrier(
+        assistant([
+          { type: "text", text: "hi" },
+          { type: "text", text: "(no content)" },
+        ]),
+        content,
+        "hi(no content)",
+      ),
+      user("two"),
+    ]);
+
+    expect(frames.map((frame) => frame.type)).toEqual([
+      "user",
+      "assistant",
+      "user",
+    ]);
+    expect(frames[1]?.message.content).toEqual(content);
   });
 
   it("keeps a tool call that follows the placeholder text", () => {
@@ -181,38 +201,6 @@ describe("Claude Code replay frames", () => {
       "user",
     ]);
     expect(frames.at(-1)?.message.content).toHaveLength(2);
-  });
-
-  it("keeps quiet thinking-only steps and drops empty ones in one history", () => {
-    const frames = prepareFrames([
-      user("one"),
-      withCarrier(assistant([]), [
-        {
-          type: "thinking",
-          thinking: "nobody needs a reply",
-          signature: "sig",
-        },
-      ]),
-      user("two"),
-      withCarrier(assistant([]), [{ type: "text", text: "(no content)" }]),
-      user("three"),
-      withCarrier(assistant([]), [
-        { type: "thinking", thinking: "still quiet", signature: "sig" },
-      ]),
-      user("four"),
-      assistant([{ type: "text", text: "(no content)" }]),
-      user("five"),
-    ]);
-
-    expect(
-      frames.map((frame) => [frame.type, frame.message.content.length]),
-    ).toEqual([
-      ["user", 1],
-      ["assistant", 1],
-      ["user", 2],
-      ["assistant", 1],
-      ["user", 2],
-    ]);
   });
 
   it("replays a long history with one empty answer as one user message fewer", () => {

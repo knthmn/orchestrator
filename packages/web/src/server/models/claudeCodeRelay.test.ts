@@ -191,11 +191,14 @@ describe("Claude Code turn relay", () => {
           },
           { role: "user", content: "Start", timestamp: 0 },
           {
-            ...fauxAssistantMessage({
-              type: "thinking",
-              thinking: "quiet",
-              thinkingSignature: "sig",
-            }),
+            ...fauxAssistantMessage([
+              {
+                type: "thinking",
+                thinking: "quiet",
+                thinkingSignature: "sig",
+              },
+              { type: "text", text: "Started" },
+            ]),
             api: model.api,
             provider: model.provider,
             model: model.id,
