@@ -49,7 +49,7 @@ vp run machine:build
 | ------------------- | ---------------------------------------------- | -------------------------------------------------------------------------------- |
 | `/`                 | `$DATA_DIR/machines/owners/<agent>/root.qcow2` | The agent's copy-on-write disk. The agent is root and can install software       |
 | `/work`             | `$DATA_DIR/machines/owners/<agent>/work.img`   | The agent's work folder and working directory, on its [work disk](#work-disk)    |
-| `/attachments`      | `$DATA_DIR/attachments/`                       | Files users attached in the chat, read-only (see [Attachments](attachments.md))  |
+| `/attachments`      | `$DATA_DIR/attachment-views/<agent>/`          | Files sent to this agent, read-only (see [Attachments](attachments.md))          |
 | `/docs`             | `$DATA_DIR/docs/`                              | These docs, read-only                                                            |
 | `/skills`           | `$DATA_DIR/skills/<scope id>/`                 | Skills of the agent's scope, writable (see [Skills](skills.md))                  |
 | `/opt/integrations` | `$DATA_DIR/integrations/mount/`                | Integration clients, read-only (see [Integration clients](#integration-clients)) |
