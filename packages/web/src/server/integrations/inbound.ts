@@ -30,11 +30,21 @@ const InboundEventSchema = z.strictObject({
   text: z.string().trim().min(1).max(TRIGGER_MESSAGE_MAX_LENGTH),
   mention: z.boolean().exactOptional(),
   ownedOnly: z.boolean().exactOptional(),
+  commentId: Field.exactOptional(),
+  comment: z
+    .strictObject({
+      mergeRequestId: z.number().int().positive().exactOptional(),
+      body: z.string().max(TRIGGER_MESSAGE_MAX_LENGTH),
+      context: z.string().max(TRIGGER_MESSAGE_MAX_LENGTH),
+      created: Field,
+    })
+    .exactOptional(),
 });
 export type InboundEvent = z.infer<typeof InboundEventSchema>;
 
 export type InboundResult = {
   events: InboundEvent[];
+  skippedCommentId?: string;
   ci: CiSignal[];
   routingKey: string | undefined;
   signingSecret: string | undefined;
@@ -61,7 +71,7 @@ export function parseInboundResult(value: unknown): InboundResult {
       const issue = parsed.error.issues[0];
       const path = issue?.path.map(String).join(".") ?? "";
       throw new HandlerError(
-        `events[${String(index)}]${path === "" ? "" : `.${path}`}: ${issue?.message ?? "invalid"}. An event has only externalUser { id, handle?, displayName? }, objectRef, parentRef?, ancestorRefs?, kind, text, mention? and ownedOnly?; the server chooses who receives it.`,
+        `events[${String(index)}]${path === "" ? "" : `.${path}`}: ${issue?.message ?? "invalid"}. An event has only externalUser { id, handle?, displayName? }, objectRef, parentRef?, ancestorRefs?, kind, text, commentId?, comment?, mention? and ownedOnly?; the server chooses who receives it.`,
       );
     }
     return parsed.data;
@@ -97,6 +107,10 @@ export function parseInboundResult(value: unknown): InboundResult {
   }
   return {
     events,
+    ...("skippedCommentId" in value &&
+    typeof value.skippedCommentId === "string"
+      ? { skippedCommentId: Field.parse(value.skippedCommentId) }
+      : {}),
     ci: parseCiSignals("ci" in value ? value.ci : undefined),
     routingKey,
     signingSecret,

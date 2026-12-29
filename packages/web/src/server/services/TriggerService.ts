@@ -51,7 +51,10 @@ import {
 } from "@/lib/triggerSchedule";
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
-import { integrationTable } from "@/server/database/integration.schema";
+import {
+  integrationTable,
+  inboundCommentTable,
+} from "@/server/database/integration.schema";
 import {
   secretGrantTable,
   secretTable,
@@ -972,23 +975,27 @@ export class TriggerService {
     }
     let run: TriggerRunRow;
     try {
-      run = await this.#record(trigger, {
-        runKey,
-        event: storedEvent,
-        status: "pending",
-        messages: computed.messages,
-        newState:
-          computed.newState === undefined
-            ? null
-            : { value: computed.newState.value },
-        error: null,
-        log: computed.log,
-        response: redactResponse(computed.response, (text) =>
-          this.redact(text),
-        ),
-        inbound: computed.inbound,
-        finishedAt: null,
-      });
+      run = await this.#record(
+        trigger,
+        {
+          runKey,
+          event: storedEvent,
+          status: "pending",
+          messages: computed.messages,
+          newState:
+            computed.newState === undefined
+              ? null
+              : { value: computed.newState.value },
+          error: null,
+          log: computed.log,
+          response: redactResponse(computed.response, (text) =>
+            this.redact(text),
+          ),
+          inbound: computed.inbound,
+          finishedAt: null,
+        },
+        computed.commentKey,
+      );
     } catch {
       this.deps.logger.error(
         { triggerId: trigger.id },
@@ -1294,7 +1301,8 @@ export class TriggerService {
     const redactJsonValue = <T>(value: T): T =>
       JSON.parse(this.redact(JSON.stringify(value))) as T;
     const messages: TriggerMessage[] = [];
-    for (const { event, route, agent, human, lookup } of routed) {
+    const receivedAt = Date.parse(event.time);
+    for (const { event, route, agent, human, lookup, link } of routed) {
       if (lookup?.type === "linked") {
         log.push({
           type: "linked by email",
@@ -1351,17 +1359,40 @@ export class TriggerService {
         text,
         ownedOnly: _ownedOnly,
         ancestorRefs: _ancestorRefs,
+        commentId,
+        comment,
         ...external
       } = event;
+      const linked =
+        !dryRun &&
+        target &&
+        human &&
+        link &&
+        commentId &&
+        comment &&
+        Math.abs(receivedAt - Date.parse(comment.created)) < 60 * 60 * 1000 &&
+        this.redact(comment.body) === comment.body &&
+        this.redact(event.objectRef) === event.objectRef &&
+        (await this.deps.integrations.verifyComment(target, event))
+          ? { link, context: this.redact(comment.context) }
+          : undefined;
       messages.push({
         to: agent.address,
         agentId: agent.id,
         ...(target === undefined || target.id === integration.id
           ? {}
           : { integrationId: target.id }),
-        text: this.redact(text),
+        text: linked && comment ? comment.body : this.redact(text),
         external: {
           ...redactJsonValue(external),
+          ...(linked
+            ? {
+                linked,
+                ...(commentId?.startsWith("pull_request_review:")
+                  ? { kind: "review" }
+                  : {}),
+              }
+            : {}),
           ...(human === undefined ? {} : { human }),
         },
       });
@@ -1376,8 +1407,10 @@ export class TriggerService {
       if (recorded.isErr()) return failed(recorded.error, log);
       log.push({ type: "signing secret", ...recorded.value });
     }
+    const receiptId = first?.commentId ?? outcome.value.skippedCommentId;
     return {
       inbound,
+      ...(receiptId ? { commentKey: `${integration.kind}:${receiptId}` } : {}),
       messages,
       newState: outcome.value.state,
       response: outcome.value.response,
@@ -1446,6 +1479,9 @@ export class TriggerService {
                 externalUser: message.external.externalUser,
                 objectRef: message.external.objectRef,
                 eventKind: message.external.kind,
+                ...(message.external.linked
+                  ? { linked: message.external.linked }
+                  : {}),
                 ...(message.external.human === undefined
                   ? {}
                   : { human: message.external.human }),
@@ -1561,13 +1597,65 @@ export class TriggerService {
   async #record(
     trigger: Trigger,
     values: Omit<typeof triggerRunTable.$inferInsert, "id" | "triggerId">,
+    commentKey?: string,
   ): Promise<TriggerRunRow> {
     const id = randomUUID();
-    const inserted = await this.deps.database
-      .insert(triggerRunTable)
-      .values({ id, triggerId: trigger.id, ...values })
-      .onConflictDoNothing()
-      .returning();
+    const insert = (
+      database: Pick<Cradle["database"], "insert">,
+      repeated = false,
+      dataOnly = false,
+    ) =>
+      database
+        .insert(triggerRunTable)
+        .values({
+          id,
+          triggerId: trigger.id,
+          ...values,
+          ...(dataOnly
+            ? {
+                messages: values.messages.map((message) => {
+                  if (!message.external?.linked) return message;
+                  const { linked, ...external } = message.external;
+                  return {
+                    ...message,
+                    text: message.text + "\n\n" + linked.context,
+                    external,
+                  };
+                }),
+              }
+            : {}),
+          ...(repeated
+            ? {
+                messages: [],
+                inbound: { ...values.inbound, reason: "repeated" as const },
+              }
+            : {}),
+        })
+        .onConflictDoNothing()
+        .returning();
+    const inserted =
+      commentKey === undefined
+        ? await insert(this.deps.database)
+        : await this.deps.database.transaction(async (tx) => {
+            const destination =
+              values.messages[0]?.integrationId ?? trigger.integration?.id;
+            const deliveryKey = `${destination}:${commentKey}`;
+            const keys = values.messages.length
+              ? [commentKey, deliveryKey]
+              : [commentKey];
+            const receipts = await tx
+              .insert(inboundCommentTable)
+              .values(keys.map((key) => ({ key })))
+              .onConflictDoNothing()
+              .returning();
+            const first = (key: string) =>
+              receipts.some((row) => row.key === key);
+            return insert(
+              tx,
+              values.messages.length > 0 && !first(deliveryKey),
+              !first(commentKey),
+            );
+          });
     const run =
       inserted[0] ?? (await this.#runByKey(trigger.id, values.runKey));
     if (run === undefined) throw new Error("The trigger run is missing");
@@ -2470,6 +2558,7 @@ async function setGrants(
 }
 
 type Computed = {
+  commentKey?: string;
   inbound?: InboundDetails;
   messages: TriggerMessage[];
   newState: { value: unknown } | undefined;

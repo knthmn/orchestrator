@@ -32,10 +32,10 @@ import {
   type SubagentDto,
 } from "@/definitions/subagent.defn";
 import type { Cradle } from "@/server/cradle";
+import type { Transaction } from "@/server/database/database";
 import { deskMessageTable } from "@/server/database/message.schema";
 import {
   fenceTag,
-  type AgentAddresses,
   renderMessage,
   stampLine,
 } from "@/server/messages/renderMessage";
@@ -123,30 +123,45 @@ export class DeskService {
           )
         : ok([]);
     if (uploads.isErr()) return err(uploads.error);
-    const row = await this.#record(agentId, message, quoteIds, uploads.value);
+    let context = await this.#context(message.from, quoteIds);
+    let row = await this.#record(
+      agentId,
+      message,
+      quoteIds,
+      context.quotes,
+      uploads.value,
+    );
+    let files = uploads.value;
+    if (!row) {
+      row = await this.recorded(agentId, message.requestId);
+      if (!row)
+        throw new Error("A desk message vanished after a conflicting insert");
+      context = await this.#context(row.sender, row.quoteIds);
+      files =
+        (await this.deps.attachments.forMessages([row.id])).get(row.id) ?? [];
+      const original = { from: row.sender, text: row.text };
+      await this.deps.database.transaction(async (tx) =>
+        this.#recheck(tx, [original, ...context.quotes]),
+      );
+      row.sender = original.from;
+      row.text = original.text;
+    }
+    const { quotes, addresses, role } = context;
     const id = formatMessageId(row.id);
-    const [quotes, attachments] = await Promise.all([
-      this.#quotes(row.quoteIds),
-      this.deps.attachments.forMessages([row.id]),
-    ]);
-    const files = attachments.get(row.id) ?? [];
     const data = {
       id,
       from: row.sender,
-      sentAt: row.sentAt.toISOString(),
       text: row.text,
+      sentAt: row.sentAt.toISOString(),
       quotes,
       ...(files.length === 0 ? {} : { attachments: files }),
     } satisfies DeskMessageData;
-    const addresses = await this.deps.agents.addresses([
-      row.sender,
-      ...quotes.map((quote) => quote.from),
-    ]);
     const sent = await this.deps.agentSessions.send(agent.value.deskSessionId, {
       content: renderMessage({
         id,
-        stamp: await this.#stampLine(id, row.sender, row.sentAt, addresses),
-        text: row.text,
+        from: data.from,
+        stamp: stampLine(id, data.from, role, row.sentAt, addresses),
+        text: data.text,
         attachments: files,
         quotes,
         addresses,
@@ -164,21 +179,65 @@ export class DeskService {
     return sent.map(({ submissionId }) => ({ submissionId, messageId: id }));
   }
 
+  async #context(from: DeskMessageSender, ids: number[]) {
+    const quotes = await this.#quotes(ids);
+    const addresses = await this.deps.agents.addresses([
+      from,
+      ...quotes.map((quote) => quote.from),
+    ]);
+    const sender =
+      from.type === "agent"
+        ? await this.deps.agents.get(from.agentId)
+        : undefined;
+    return { quotes, addresses, role: sender?.isOk() ? sender.value.role : "" };
+  }
+
+  async #recheck(
+    tx: Transaction,
+    messages: Pick<QuotedMessage, "from" | "text">[],
+  ) {
+    const accounts = messages.flatMap(({ from }) =>
+      from.type === "external" && from.linked ? [from.externalUser.id] : [],
+    );
+    if (accounts.length === 0) return;
+    const rows = await this.deps.integrations.commentLinks(tx, accounts);
+    for (const message of messages) {
+      const from = message.from;
+      if (from.type !== "external" || !from.linked) continue;
+      if (
+        rows.some(
+          (row) =>
+            row.kind === from.kind &&
+            row.externalUserId === from.externalUser.id &&
+            row.userId === from.human?.userId &&
+            row.link === from.linked?.link,
+        )
+      )
+        continue;
+      const { linked: stale, ...external } = from;
+      message.from = external;
+      message.text += "\n\n" + stale.context;
+    }
+  }
+
   async #record(
     agentId: string,
     message: DeskMessage,
     quoteIds: number[],
+    quotes: QuotedMessage[],
     attachments: readonly AttachmentDto[],
-  ): Promise<typeof deskMessageTable.$inferSelect> {
-    const inserted = await this.deps.database.transaction(async (tx) => {
+  ) {
+    return this.deps.database.transaction(async (tx) => {
+      const original = { from: message.from, text: message.content };
+      await this.#recheck(tx, [original, ...quotes]);
       const [row] = await tx
         .insert(deskMessageTable)
         .values({
           recipientAgentId: agentId,
           senderAgentId:
             message.from.type === "agent" ? message.from.agentId : null,
-          sender: message.from,
-          text: message.content,
+          sender: original.from,
+          text: original.text,
           quoteIds,
           requestId: message.requestId,
           sentAt: new Date(),
@@ -195,20 +254,6 @@ export class DeskService {
       }
       return row;
     });
-    if (inserted !== undefined) return inserted;
-    const [existing] = await this.deps.database
-      .select()
-      .from(deskMessageTable)
-      .where(
-        and(
-          eq(deskMessageTable.recipientAgentId, agentId),
-          eq(deskMessageTable.requestId, message.requestId),
-        ),
-      );
-    if (existing === undefined) {
-      throw new Error("A desk message vanished after a conflicting insert");
-    }
-    return existing;
   }
 
   async recorded(
@@ -437,24 +482,6 @@ export class DeskService {
     await this.deps.agentSessions.closeSession(sessionId);
     this.#configured.delete(sessionId);
     await this.deps.runner.stop(agent.id);
-  }
-
-  async #stampLine(
-    id: MessageId,
-    from: DeskMessageSender,
-    sentAt: Date,
-    addresses: AgentAddresses,
-  ): Promise<string> {
-    if (from.type !== "agent")
-      return stampLine(id, from, "", sentAt, addresses);
-    const sender = await this.deps.agents.get(from.agentId);
-    return stampLine(
-      id,
-      from,
-      sender.isOk() ? sender.value.role : "",
-      sentAt,
-      addresses,
-    );
   }
 
   async #open(agent: AgentRow): Promise<Result<void, AgentSessionError>> {

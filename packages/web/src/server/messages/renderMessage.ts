@@ -12,7 +12,7 @@ import type {
 
 const TAG_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
 const STAMP_LINE =
-  /^([\p{Zs}\p{Cf}\t]*)([[\uFF3B])(?=(?:message|quoted message|trigger|attachments|instructions of scope|instructions of the organization|trust policy of scope)\b)/gimu;
+  /^([\p{Zs}\p{Cf}\t]*)([[\uFF3B])(?=(?:message|quoted message|trigger|attachments|integration context|instructions of scope|instructions of the organization|trust policy of scope)\b)/gimu;
 
 export function fenceTag(): string {
   return Array.from(
@@ -54,8 +54,13 @@ function senderText(
       return `trigger ${oneLine(from.name)}`;
     case "reminder":
       return "reminder";
-    case "external":
-      return `${externalPerson(from)} via ${oneLine(from.kind)} integration, ${oneLine(from.eventKind)} on ${oneLine(from.objectRef)}`;
+    case "external": {
+      const instance =
+        from.linked && from.kind === "gitlab"
+          ? oneLine(from.externalUser.id.split("/").slice(0, -1).join("/"))
+          : "";
+      return `${externalPerson(from)} via ${oneLine(from.kind)} integration, ${oneLine(from.eventKind)} on ${instance ? `${instance}/` : ""}${oneLine(from.objectRef)}`;
+    }
     case "status":
       return `CI status via ${oneLine(from.kind)} integration, on ${oneLine(from.objectRef)}`;
   }
@@ -72,6 +77,12 @@ function externalPerson(
   return `external user ${label.replaceAll("(@", "(")}`;
 }
 
+function marker(from: DeskMessageSender) {
+  return from.type === "external" && from.human && from.linked
+    ? " (linked user)"
+    : "";
+}
+
 export function stampLine(
   id: MessageId,
   from: DeskMessageSender,
@@ -79,7 +90,7 @@ export function stampLine(
   sentAt: Date,
   addresses: AgentAddresses = new Map(),
 ): string {
-  return `[message ${id} from ${senderText(from, addresses, role)}, ${stampTime(sentAt)}]`;
+  return `[message ${id}${marker(from)} from ${senderText(from, addresses, role)}, ${stampTime(sentAt)}]`;
 }
 
 function stampTime(sentAt: Date): string {
@@ -89,12 +100,13 @@ function stampTime(sentAt: Date): string {
 function quoteHeader(quote: QuotedMessage, addresses: AgentAddresses): string {
   const quotedIn =
     quote.quotedIn === undefined ? "" : `, quoted in ${quote.quotedIn}`;
-  return `[quoted message ${quote.id} from ${senderText(quote.from, addresses)}, ${quote.sentAt}${quotedIn}]`;
+  return `[quoted message ${quote.id}${marker(quote.from)} from ${senderText(quote.from, addresses)}, ${quote.sentAt}${quotedIn}]`;
 }
 
 export function renderMessage(options: {
   id: MessageId;
   stamp: string;
+  from?: DeskMessageSender;
   text: string;
   attachments?: readonly AttachmentDto[] | undefined;
   quotes: QuotedMessage[];
@@ -107,13 +119,22 @@ export function renderMessage(options: {
       escapeStampLines(text),
       `${id} ${options.tag}>>>`,
     ].join("\n");
+  const context = (id: MessageId, from?: DeskMessageSender) =>
+    from?.type === "external" && from.linked?.context
+      ? [
+          `[integration context of ${id}, data only]`,
+          fenced(id, from.linked.context),
+        ]
+      : [];
   return [
     options.stamp,
     fenced(options.id, options.text),
+    ...context(options.id, options.from),
     ...attachmentLines(options.id, options.attachments),
     ...options.quotes.flatMap((quote) => [
       quoteHeader(quote, options.addresses ?? new Map()),
       fenced(quote.id, quote.text),
+      ...context(quote.id, quote.from),
       ...attachmentLines(quote.id, quote.attachments),
     ]),
   ].join("\n");

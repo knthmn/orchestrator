@@ -197,6 +197,12 @@ function submittedReview(body) {
   return after.state === "requested_changes" ? "changes requested" : "reviewed";
 }
 
+function lineLocation(position) {
+  const line = position.new_line ?? position.old_line;
+  const path = position.new_path || position.old_path || "";
+  return path + (line == null ? "" : ":" + line);
+}
+
 function describe(body) {
   const project = body.project;
   if (!project || !Number.isInteger(project.id)) return undefined;
@@ -219,17 +225,37 @@ function describe(body) {
     if (note.system === true || (note.action !== undefined && note.action !== "create")) return undefined;
     const position = note.position;
     if (note.type === "DiffNote" && position) {
-      const line = position.new_line ?? position.old_line;
-      const path = position.new_path || position.old_path || "";
       return {
         objectRef: ref(mr.iid),
         kind: "review comment",
-        text: join(path + (line == null ? "" : ":" + line), note.note, note.url),
+        text: join(lineLocation(position), note.note, note.url),
       };
     }
     return { objectRef: ref(mr.iid), kind: "comment", text: join(note.note, note.url) };
   }
   return undefined;
+}
+
+function commentOf(body, config) {
+  const note = body.object_attributes;
+  if (body.object_kind !== "note" || !Number.isSafeInteger(note.id)) return {};
+  const commentId = userIdPrefix(config) + note.id;
+  if (commentId.length > ${String(INTEGRATION_FIELD_MAX_LENGTH)}) return {};
+  const receipt = { commentId };
+  const mr = body.merge_request;
+  if (note.action !== "create" || note.system !== false || body.user.bot
+    || !Number.isSafeInteger(mr.id) || mr.id <= 0 || note.noteable_id !== mr.id
+    || note.project_id !== body.project.id || mr.target_project_id !== body.project.id
+    || (note.noteable_iid != null && note.noteable_iid !== mr.iid)
+    || !Number.isSafeInteger(note.author_id) || note.author_id !== body.user.id
+    || !note.note?.trim() || note.note.length > MAX_TEXT || typeof note.created_at !== "string" || note.created_at !== note.updated_at) return receipt;
+  for (const url of [note.url, body.project.web_url, mr.url]) {
+    if (url && !url.startsWith(instanceOrigin(config) + "/")) return receipt;
+  }
+  const context = join(note.position && lineLocation(note.position), note.url);
+  if (context.length > MAX_TEXT) return receipt;
+  const created = note.created_at.replace(" UTC", "Z").replace(" ", "T");
+  return { ...receipt, comment: { mergeRequestId: mr.id, body: note.note, context, created } };
 }
 
 async function pipelineSignals(body, integration) {
@@ -321,9 +347,10 @@ async function handle(event, integration) {
   }
   const account = await ownAccount(integration, await fingerprint(integration.credential));
   const state = remember({ self: account });
+  const comment = commentOf(body, integration.config);
   if (body.user.id === account.id) {
     integration.record({ reason: "own action" });
-    return { events: [], ci, state, response: ok };
+    return { events: [], ci, state, skippedCommentId: comment.commentId, response: ok };
   }
   const mention = new RegExp("(^|[^A-Za-z0-9_.-])@" + account.username.replace(/[.]/g, "\\\\.") + "(?![A-Za-z0-9_-])", "i").test(described.text);
   return {
@@ -333,6 +360,7 @@ async function handle(event, integration) {
       parentRef: String(body.project.id),
       kind: described.kind,
       text: described.text.slice(0, MAX_TEXT),
+      ...comment,
       ...(mention ? { mention: true } : {}),
     }],
     ci,
@@ -908,9 +936,24 @@ export const gitlabKind: IntegrationKind = {
     source: RESOLVE,
   },
   cli: glabCli,
+  commentSource: `${API}
+async function lookup({ commentId, comment, objectRef, externalUser }, ctx) {
+  const [project, iid] = objectRef.split("!");
+  const id = commentId.split("/").pop();
+  const note = await api(ctx, "GET", mrPath(project, iid) + "/notes/" + id);
+  if (String(note.project_id) !== project || note.noteable_type !== "MergeRequest"
+    || note.noteable_id !== comment.mergeRequestId || String(note.noteable_iid) !== iid
+    || String(note.id) !== id || note.system !== false || note.body !== comment.body || note.author?.bot
+    || userIdPrefix(ctx.config) + note.author.id !== externalUser.id || note.created_at !== note.updated_at
+    || !(Math.abs(Date.parse(note.created_at) - Date.parse(comment.created)) < 1000)) return false;
+  const author = await api(ctx, "GET", "/users/" + note.author.id);
+  return author.id === note.author.id && author.bot === false;
+}
+`,
   accountSource: `${API}
 async function account(_input, ctx) {
-  return (await api(ctx, "GET", "/user"))?.username;
+  const user = await api(ctx, "GET", "/user");
+  return { name: user.username, id: Number.isSafeInteger(user.id) ? userIdPrefix(ctx.config) + user.id : null };
 }
 `,
   emailSource: `${API}

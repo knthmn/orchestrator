@@ -74,6 +74,7 @@ export type IntegrationKind = {
   ci?: { source: string; objectRef?: RegExp } | undefined;
   objectRef?: { pattern: RegExp; example: string };
   emailSource?: string | undefined;
+  commentSource?: string | undefined;
   accountSource?: string | undefined;
 };
 

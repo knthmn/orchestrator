@@ -15,6 +15,7 @@ import {
   callCiRefresh,
   callConfig,
   callHandle,
+  callLookup,
   callTool,
 } from "@/server/triggers/handlerSandbox";
 
@@ -354,6 +355,70 @@ describe("gitlabKind", () => {
           ...expected,
         }),
       ]);
+    }
+  });
+
+  it("checks a human note against the configured GitLab host before trusting its body", async () => {
+    const note = {
+      id: 22,
+      noteable_id: 99,
+      noteable_iid: 4,
+      project_id: 42,
+      noteable_type: "MergeRequest",
+      system: false,
+      action: "create",
+      author_id: ann.id,
+      note: "Fix the query",
+      created_at: time,
+      updated_at: time,
+      type: "DiffNote",
+      position: { new_path: "file.ts", new_line: 19 },
+    };
+    const event = (
+      await handle(
+        request({
+          object_kind: "note",
+          user: ann,
+          project,
+          object_attributes: note,
+          merge_request: { iid: 4, id: 99, target_project_id: 42 },
+        }),
+        { config: selfHosted },
+      )
+    ).events[0];
+    expect(event?.commentId).toBe("gitlab.example.com/22");
+    expect(event?.comment).toMatchObject({
+      body: "Fix the query",
+      context: "file.ts:19",
+    });
+    for (const [bot, projectId] of [
+      [true, 42],
+      [false, 42],
+      [false, 43],
+    ] as const) {
+      const gitlab = fakeGitLab(({ url }) =>
+        url.endsWith("/users/7")
+          ? Response.json({ ...ann, bot })
+          : Response.json({
+              ...note,
+              project_id: projectId,
+              author: ann,
+              body: note.note,
+            }),
+      );
+      const outcome = await callLookup(
+        gitlabKind.commentSource ?? "",
+        event,
+        { credential: "token", config: selfHosted },
+        { allowedHosts: hostsOf(selfHosted), fetch: gitlab.fetch },
+      );
+      expect(outcome).toMatchObject({
+        type: "ok",
+        value: { result: !bot && projectId === 42 },
+      });
+      expect(gitlab.calls[0]?.url).toBe(
+        "https://gitlab.example.com/api/v4/projects/42/merge_requests/4/notes/22",
+      );
     }
   });
 

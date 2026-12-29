@@ -13,7 +13,7 @@ import {
   AttachmentDto,
   AttachmentId,
 } from "@/definitions/attachment.defn";
-import { ExternalUser } from "@/definitions/integration.defn";
+import { ExternalUser, LinkedComment } from "@/definitions/integration.defn";
 
 /** Entry kind of a message placed on a desk. */
 export const DESK_MESSAGE_KIND = "desk.message";
@@ -45,6 +45,7 @@ export const DeskMessageSender = z.discriminatedUnion("type", [
     human: z.object({ userId: z.string(), name: z.string() }).exactOptional(),
     objectRef: z.string(),
     eventKind: z.string(),
+    linked: LinkedComment.exactOptional(),
   }),
   z.object({
     type: z.literal("status"),
@@ -55,6 +56,13 @@ export const DeskMessageSender = z.discriminatedUnion("type", [
   }),
 ]);
 export type DeskMessageSender = z.infer<typeof DeskMessageSender>;
+
+export function isExternalData(from: DeskMessageSender | undefined) {
+  return (
+    from?.type === "status" ||
+    (from?.type === "external" && (!from.human || !from.linked))
+  );
+}
 
 export const MessageId = z.string().regex(/^m[1-9]\d{0,15}$/);
 export type MessageId = z.infer<typeof MessageId>;

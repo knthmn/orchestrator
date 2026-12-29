@@ -42,6 +42,7 @@ export const integrationTable = snakeCase.table(
     }).notNull(),
     credentialCiphertext: text(),
     connectedAccount: text(),
+    postingAccountId: text(),
     signingCiphertext: text(),
     signingSecretIgnoredAt: timestamp(),
     signingSecretRecordedAt: timestamp(),
@@ -133,6 +134,10 @@ export const integrationObjectTable = snakeCase.table(
     index("integration_object_agent_index").on(table.agentId),
   ],
 );
+
+export const inboundCommentTable = snakeCase.table("inbound_comment", {
+  key: text().primaryKey(),
+});
 
 export const externalIdentityTable = snakeCase.table(
   "external_identity",
