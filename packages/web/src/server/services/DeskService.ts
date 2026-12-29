@@ -136,13 +136,33 @@ export class DeskService {
       row = await this.recorded(agentId, message.requestId);
       if (!row)
         throw new Error("A desk message vanished after a conflicting insert");
+      if (row.sender.type === "external" && row.sender.linked) {
+        const submitted = await this.deps.agentSessions.submissionForRequest(
+          agent.value.deskSessionId,
+          message.requestId,
+        );
+        if (submitted.isErr()) return err(submitted.error);
+        if (submitted.value !== undefined)
+          return this.#finishSend(
+            agentId,
+            formatMessageId(row.id),
+            ok({ submissionId: submitted.value }),
+          );
+      }
       context = await this.#context(row.sender, row.quoteIds);
       files =
         (await this.deps.attachments.forMessages([row.id])).get(row.id) ?? [];
       const original = { from: row.sender, text: row.text };
-      await this.deps.database.transaction(async (tx) =>
-        this.#recheck(tx, [original, ...context.quotes]),
-      );
+      const { id, sender } = row;
+      await this.deps.database.transaction(async (tx) => {
+        await this.#recheck(tx, [original, ...context.quotes]);
+        if (sender !== original.from) {
+          await tx
+            .update(deskMessageTable)
+            .set({ sender: original.from, text: original.text })
+            .where(eq(deskMessageTable.id, id));
+        }
+      });
       row.sender = original.from;
       row.text = original.text;
     }
@@ -171,6 +191,16 @@ export class DeskService {
       entry: { kind: DESK_MESSAGE_KIND, data },
       whenBusy: message.delivery ?? "steer",
     });
+    return this.#finishSend(agentId, id, sent);
+  }
+
+  async #finishSend(
+    agentId: string,
+    id: MessageId,
+    sent: Result<{ submissionId: SubmissionId }, AgentSessionError>,
+  ): Promise<
+    Result<{ submissionId: number; messageId: MessageId }, DeskSendError>
+  > {
     const after = await this.deps.agents.get(agentId);
     if (after.isOk() && after.value.archivedAt !== null) {
       await this.stopDesk(after.value);
