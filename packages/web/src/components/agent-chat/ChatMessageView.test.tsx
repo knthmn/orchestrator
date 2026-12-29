@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { ComponentTestingProvider } from "@/components/testUtils";
 
 import { ChatMessageView } from "./ChatMessageView";
+import { QuotedDeskMessages } from "./QuotedMessages";
 
 describe("ChatMessageView", () => {
   it.each(["Taylor Morgan", "taylor.morgan@example.com"])(
@@ -43,6 +44,42 @@ describe("ChatMessageView", () => {
       );
     },
   );
+
+  it("labels quoted files that were not shared", async () => {
+    const user = userEvent.setup();
+    const file = { mimeType: "text/plain", size: 1 };
+    render(
+      <ComponentTestingProvider>
+        <QuotedDeskMessages
+          quotes={[
+            {
+              id: "m4",
+              from: { type: "user", userId: "user-1", name: "Ann" },
+              sentAt: "2026-01-01T00:00:00.000Z",
+              text: "old",
+              attachments: [
+                { ...file, id: "a", name: "shared.txt" },
+                { ...file, id: "b", name: "private.txt", notShared: true },
+              ],
+            },
+          ]}
+        />
+      </ComponentTestingProvider>,
+    );
+    await user.click(screen.getByText("Quotes 1 message"));
+    const [shared, unshared] = within(
+      screen.getByRole("group", { name: "Attached files" }),
+    ).getAllByRole("listitem");
+    expect(shared).not.toHaveTextContent("Not shared");
+    expect(unshared).toHaveTextContent("private.txt");
+    expect(unshared).toHaveTextContent("Not shared");
+    expect(
+      screen.getByRole("link", { name: /private\.txt/ }),
+    ).toHaveAccessibleDescription("Not shared");
+    expect(
+      screen.getByRole("link", { name: /shared\.txt/ }),
+    ).not.toHaveAccessibleDescription();
+  });
 
   it("shows a subagent report with images as links", () => {
     render(

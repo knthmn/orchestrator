@@ -37,7 +37,7 @@ import {
   TraceTitle,
 } from "@/components/ui/trace";
 import { matchesAgentRef } from "@/definitions/agent.defn";
-import type { AttachmentDto } from "@/definitions/attachment.defn";
+import type { MessageAttachment } from "@/definitions/attachment.defn";
 import type { QuotedMessage } from "@/definitions/desk.defn";
 import { orpc } from "@/lib/orpc";
 
@@ -101,7 +101,7 @@ export function AgentMessage({
   from: Extract<ChatMessage, { role: "agent" }>["from"];
   text: string;
   quotes: QuotedMessage[];
-  attachments?: readonly AttachmentDto[] | undefined;
+  attachments?: readonly MessageAttachment[] | undefined;
   note: ReactNode;
 }) {
   const { t } = useLingui();
@@ -209,6 +209,7 @@ function SentMessage({
       error={message.error}
       text={message.text}
       quoting={message.quotes.join(", ")}
+      attachments={message.attachments}
     />
   );
 }
@@ -306,7 +307,7 @@ export function ExternalMessage({
   sender: string;
   text: string;
   note: ReactNode;
-  attachments?: readonly AttachmentDto[] | undefined;
+  attachments?: readonly MessageAttachment[] | undefined;
 }) {
   const { t } = useLingui();
   return (
@@ -335,7 +336,7 @@ export function OwnMessage({
 }: {
   text: string;
   note: ReactNode;
-  attachments?: readonly AttachmentDto[] | undefined;
+  attachments?: readonly MessageAttachment[] | undefined;
 }) {
   return (
     <Message align="end">

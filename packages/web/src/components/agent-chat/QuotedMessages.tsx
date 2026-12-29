@@ -3,7 +3,7 @@ import { Trans, useLingui } from "@lingui/react/macro";
 import type { ReactNode } from "react";
 
 import { AgentName } from "@/components/agent/AgentName";
-import type { AttachmentDto } from "@/definitions/attachment.defn";
+import type { MessageAttachment } from "@/definitions/attachment.defn";
 import type { DeskMessageSender, QuotedMessage } from "@/definitions/desk.defn";
 
 import { useAgentNames } from "./agentNamesContext";
@@ -15,7 +15,7 @@ type QuoteView = {
   sender: ReactNode;
   sentAt: Date;
   text: string;
-  attachments?: readonly AttachmentDto[] | undefined;
+  attachments?: readonly MessageAttachment[] | undefined;
   quotedIn: string | undefined;
 };
 

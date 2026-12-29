@@ -1,12 +1,14 @@
 import { Trans, useLingui } from "@lingui/react/macro";
 import { cn } from "cn";
 import { FileIcon, LoaderCircleIcon, XIcon } from "lucide-react";
+import { useId } from "react";
 
+import { StateIndicator } from "@/components/page/StateIndicator";
 import { Button } from "@/components/ui/button";
 import {
-  type AttachmentDto,
   attachmentUrl,
   isInlineImage,
+  type MessageAttachment,
 } from "@/definitions/attachment.defn";
 import type { ComposerAttachment } from "@/hooks/useAttachmentUploads";
 
@@ -33,11 +35,14 @@ export function MessageAttachments({
   attachments,
   className,
 }: {
-  attachments: readonly AttachmentDto[] | undefined;
+  attachments: readonly MessageAttachment[] | undefined;
   className?: string;
 }) {
   const { t } = useLingui();
   const fileSize = useFileSize();
+  const baseId = useId();
+  const unsharedId = (item: MessageAttachment) =>
+    item.notShared === true ? `${baseId}-${item.id}` : undefined;
   if (attachments === undefined || attachments.length === 0) return null;
   const images = attachments.filter((item) => isInlineImage(item.mimeType));
   const files = attachments.filter((item) => !isInlineImage(item.mimeType));
@@ -50,12 +55,13 @@ export function MessageAttachments({
       {images.length === 0 ? null : (
         <ul className="flex flex-wrap gap-2">
           {images.map((image) => (
-            <li key={image.id}>
+            <li key={image.id} className="flex flex-col items-start gap-1">
               <a
                 href={attachmentUrl(image.id)}
                 target="_blank"
                 rel="noreferrer noopener"
                 title={image.name}
+                aria-describedby={unsharedId(image)}
               >
                 <img
                   src={attachmentUrl(image.id)}
@@ -64,6 +70,9 @@ export function MessageAttachments({
                   className="max-h-40 max-w-60 rounded-md border object-contain"
                 />
               </a>
+              {image.notShared === true ? (
+                <NotShared id={unsharedId(image)} />
+              ) : null}
             </li>
           ))}
         </ul>
@@ -71,10 +80,11 @@ export function MessageAttachments({
       {files.length === 0 ? null : (
         <ul className="flex flex-wrap gap-2">
           {files.map((file) => (
-            <li key={file.id}>
+            <li key={file.id} className="flex flex-wrap items-center gap-1">
               <a
                 href={attachmentUrl(file.id)}
                 download={file.name}
+                aria-describedby={unsharedId(file)}
                 className="inline-flex max-w-72 items-center gap-1.5 rounded-md border bg-background px-2 py-1 text-sm text-foreground hover:bg-muted"
               >
                 <FileIcon aria-hidden className="size-4 shrink-0" />
@@ -83,11 +93,24 @@ export function MessageAttachments({
                   {fileSize(file.size)}
                 </span>
               </a>
+              {file.notShared === true ? (
+                <NotShared id={unsharedId(file)} />
+              ) : null}
             </li>
           ))}
         </ul>
       )}
     </div>
+  );
+}
+
+function NotShared({ id }: { id: string | undefined }) {
+  return (
+    <span id={id}>
+      <StateIndicator state="quiet">
+        <Trans>Not shared</Trans>
+      </StateIndicator>
+    </span>
   );
 }
 

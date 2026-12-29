@@ -18,7 +18,9 @@ import {
   TraceLine,
   TraceTitle,
 } from "@/components/ui/trace";
+import type { MessageAttachment } from "@/definitions/attachment.defn";
 
+import { MessageAttachments } from "./Attachments";
 import { HighlightedCode } from "./ChatMarkdown";
 import type { AssistantPart, ToolCallStatus } from "./chatState";
 
@@ -174,6 +176,7 @@ export function SentMessageLine({
   error,
   text,
   quoting,
+  attachments,
 }: {
   recipient: React.ReactNode;
   recipientLink?: React.ReactNode;
@@ -181,6 +184,7 @@ export function SentMessageLine({
   error: string | undefined;
   text: string;
   quoting: string;
+  attachments: readonly MessageAttachment[];
 }) {
   const toolStatus: ToolCallStatus =
     status === "sending" ? "running" : status === "failed" ? "failed" : "done";
@@ -215,6 +219,7 @@ export function SentMessageLine({
         <p className="max-h-80 overflow-y-auto text-sm [overflow-wrap:anywhere] break-words whitespace-pre-wrap text-foreground">
           {text}
         </p>
+        <MessageAttachments attachments={attachments} />
       </TraceCollapsibleContent>
     </TraceCollapsible>
   );
