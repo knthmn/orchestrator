@@ -213,6 +213,21 @@ async function rows() {
 }
 
 describe("AgentsPage", () => {
+  it("shows waiting and saving machines without replacing desk status", async () => {
+    fake.client.agents.list.mockResolvedValue({
+      ...list,
+      machines: [
+        { agentId: lead.id, state: "queued" },
+        { agentId: web.id, state: "saving" },
+      ],
+    });
+    renderPage();
+    const [first, second] = await rows();
+    expect(first).toHaveTextContent("Queued");
+    expect(first).toHaveTextContent("Working");
+    expect(second).toHaveTextContent("Saving");
+  });
+
   it("keeps cached rows, pagination and search focus after a refresh fails", async () => {
     const { queryClient } = renderPage();
     const table = await screen.findByRole(

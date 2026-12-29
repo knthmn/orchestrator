@@ -66,6 +66,8 @@ export class TestLocalRunner implements Runner {
     return this.statuses.get(owner) ?? { state: "off" };
   }
 
+  public stopAdmission(): void {}
+
   public close(): Promise<void> {
     return Promise.resolve();
   }

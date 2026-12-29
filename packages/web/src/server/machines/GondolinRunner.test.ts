@@ -11,11 +11,11 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { BACKGROUND_CONTEXT, withCancel } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { localDaemon } from "@earendil-works/pi-env";
 import { ok } from "neverthrow";
-import { pino } from "pino";
+import { pino, type Logger } from "pino";
 import {
   afterEach,
   beforeEach,
@@ -55,6 +55,10 @@ describe("GondolinRunner", () => {
   let driver: FakeDriver;
   let leftovers: Leftovers;
   let runner: GondolinRunner;
+  let logger: Logger;
+  let limits: { maxRunningMachines: number; maxConcurrentStarts: number };
+  const idleOwners =
+    vi.fn<(owners: string[]) => Promise<ReadonlySet<string>>>();
 
   beforeEach(async () => {
     dataDir = await realpath(await mkdtemp(join(tmpdir(), "runner-")));
@@ -69,11 +73,16 @@ describe("GondolinRunner", () => {
       claim: vi.fn(() => undefined),
       release: vi.fn(),
       stopVms: vi.fn(() => []),
+      remaining: vi.fn(() => []),
       removeFiles: vi.fn(() => []),
       onExit: vi.fn(),
     };
+    limits = { maxRunningMachines: 6, maxConcurrentStarts: 1 };
+    idleOwners.mockReset().mockResolvedValue(new Set());
+    logger = pino({ level: "silent" });
     runner = new GondolinRunner({
-      logger: pino({ level: "silent" }),
+      idleOwners,
+      logger,
       paths,
       driver,
       accelerator: () => ({ available: true, accel: "kvm" }),
@@ -86,6 +95,7 @@ describe("GondolinRunner", () => {
           cpus: 2,
           diskSize: "16G",
           workDiskSize: "32G",
+          ...limits,
           idleStopMinutes: 5,
           allowSoftwareEmulation: false,
           mounts: [],
@@ -95,8 +105,266 @@ describe("GondolinRunner", () => {
   });
 
   afterEach(async () => {
+    vi.useRealTimers();
     await runner.close();
     await rm(dataDir, { recursive: true, force: true });
+  });
+
+  it("coalesces owners and keeps the global start order during a burst", async () => {
+    limits.maxRunningMachines = 2;
+    const gate = Promise.withResolvers<undefined>();
+    driver.gate = gate.promise;
+    const first = run(runner.env("a", dataDir), "true");
+    const second = run(runner.env("b", dataDir), "true");
+    const same = run(runner.env("a", dataDir), "true");
+    const last = run(runner.env("c", dataDir), "true");
+    try {
+      await expect.poll(() => driver.boots.length).toBe(1);
+      expect(runner.status("a").state).toBe("starting");
+      expect(runner.status("b").state).toBe("queued");
+      expect(runner.status("c").state).toBe("queued");
+    } finally {
+      gate.resolve(undefined);
+    }
+    await Promise.all([first, same, second]);
+    expect(driver.boots).toHaveLength(2);
+    expect(runner.status("c").state).toBe("queued");
+    await runner.stop("a");
+    await last;
+    expect(driver.boots.map((boot) => boot.settings.workDisk.path)).toEqual(
+      ["a", "b", "c"].map((owner) => ownerPaths(paths, owner).newWorkDisk),
+    );
+  });
+
+  it("keeps the owner's FIFO place when only the parent cancels and does not release during save", async () => {
+    limits.maxRunningMachines = 1;
+    await run(runner.env("a", dataDir), "true");
+    const parent = withCancel(context);
+    const marker = join(dataDir, "cancelled");
+    const cancelled = runner
+      .env("b", dataDir)
+      .exec(`touch ${marker}`, undefined, parent.context);
+    const last = run(runner.env("c", dataDir), "true");
+    const helper = run(runner.env("b", dataDir), "true");
+    parent.cancel();
+    expect(await cancelled).toMatchObject({
+      ok: false,
+      error: { code: "aborted" },
+    });
+    const vm = driver.vms[0];
+    if (!vm) throw new Error("missing VM");
+    const save = Promise.withResolvers<undefined>();
+    vm.checkpointGate = save.promise;
+    const stop = runner.stop("a");
+    try {
+      await expect.poll(() => runner.status("a").state).toBe("saving");
+      expect(driver.boots).toHaveLength(1);
+    } finally {
+      save.resolve(undefined);
+    }
+    await stop;
+    await helper;
+    expect(runner.status("c").state).toBe("queued");
+    expect(existsSync(marker)).toBe(false);
+    await runner.stop("b");
+    await last;
+  });
+
+  it("rechecks demand and does not stop machines with working turns or calls", async () => {
+    limits.maxRunningMachines = 2;
+    await run(runner.env("a", dataDir), "true");
+    await run(runner.env("b", dataDir), "true");
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.now() + 31_000);
+    const check = Promise.withResolvers<ReadonlySet<string>>();
+    idleOwners.mockReturnValueOnce(check.promise);
+    const request = withCancel(context);
+    const call = runner
+      .env("c", dataDir)
+      .exec("true", undefined, request.context);
+    expect(idleOwners).toHaveBeenCalledOnce();
+    request.cancel();
+    check.resolve(new Set(["a", "b"]));
+    expect((await call).ok).toBe(false);
+    expect(driver.vms.map((vm) => vm.checkpoints)).toEqual([0, 0]);
+    idleOwners.mockResolvedValue(new Set(["b"]));
+    const active = run(runner.env("b", dataDir), "sleep 0.2");
+    const waiting = run(runner.env("c", dataDir), "true");
+    expect(idleOwners).toHaveBeenLastCalledWith(["a"]);
+    await active;
+    expect(runner.status("a").state).toBe("on");
+    expect(runner.status("b").state).toBe("on");
+    await waiting;
+    expect(driver.vms.map((vm) => vm.checkpoints)).toEqual([0, 1, 0]);
+  });
+
+  it("honors the warm period and reclaims only the least recently used eligible VM", async () => {
+    limits.maxRunningMachines = 2;
+    await run(runner.env("a", dataDir), "true");
+    await run(runner.env("b", dataDir), "true");
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(Date.now() + 1000);
+    await run(runner.env("a", dataDir), "true");
+    idleOwners.mockResolvedValue(new Set(["a", "b"]));
+    const waiting = run(runner.env("c", dataDir), "true");
+    await vi.advanceTimersByTimeAsync(27_000);
+    expect(idleOwners).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(3_000);
+    vi.useRealTimers();
+    await waiting;
+    expect(driver.vms.map((vm) => vm.checkpoints)).toEqual([0, 1, 0]);
+  });
+
+  it("expires a wait without running it later or interrupting a busy agent", async () => {
+    limits.maxRunningMachines = 1;
+    await run(runner.env("a", dataDir), "true");
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const queued = runner.env("b", dataDir).exec("true", undefined, context);
+    await vi.advanceTimersByTimeAsync(120_000);
+    const result = await queued;
+    expect(result.ok ? "" : result.error.message).toContain("no machine slot");
+    expect(runner.status("b").state).toBe("off");
+    vi.useRealTimers();
+    await runner.stop("a");
+    expect(driver.boots).toHaveLength(1);
+  });
+
+  it("holds a slot for a boot whose last caller timed out", async () => {
+    limits.maxRunningMachines = 1;
+    const gate = Promise.withResolvers<undefined>();
+    driver.gate = gate.promise;
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const marker = join(dataDir, "expired");
+    const call = runner
+      .env("a", dataDir)
+      .exec(`touch ${marker}`, undefined, context);
+    await vi.advanceTimersByTimeAsync(120_000);
+    vi.useRealTimers();
+    const next = run(runner.env("b", dataDir), "true");
+    try {
+      const result = await call;
+      expect(result.ok ? "" : result.error.message).toContain("did not start");
+      expect(runner.status("a").state).toBe("starting");
+      expect(runner.status("b").state).toBe("queued");
+    } finally {
+      gate.resolve(undefined);
+    }
+    await runner.stop("a");
+    await next;
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  it("returns capacity after a failed setup or crash and cancels waits on archive and shutdown", async () => {
+    limits.maxRunningMachines = 1;
+    driver.failSetup = true;
+    await expect(run(runner.env("a", dataDir), "true")).rejects.toThrow(
+      "failed to start",
+    );
+    driver.failSetup = false;
+    expect(driver.vms[0]?.closed).toBe(1);
+    await run(runner.env("b", dataDir), "true");
+    const crashed = driver.vms[1];
+    if (!crashed) throw new Error("missing VM");
+    crashed.running = false;
+    const waiting = run(runner.env("c", dataDir), "true");
+    await runner.sampleAll();
+    await waiting;
+    const log = vi.spyOn(logger, "info");
+    const archived = runner.env("d", dataDir).readTextFile("file", context);
+    await runner.stop("d");
+    expect((await archived).ok).toBe(false);
+    expect(log).toHaveBeenCalledWith(
+      expect.objectContaining({
+        owner: "d",
+        outcome: "cancelled",
+        occupied: 1,
+        starting: 0,
+        maxRunningMachines: 1,
+        maxConcurrentStarts: 1,
+      }),
+      "Finished waiting for a machine",
+    );
+    const queued = runner.env("e", dataDir).exec("true", undefined, context);
+    runner.stopAdmission();
+    expect((await queued).ok).toBe(false);
+    await run(runner.env("c", dataDir), "true");
+    const refused = await runner
+      .env("f", dataDir)
+      .exec("true", undefined, context);
+    expect(refused.ok).toBe(false);
+    await runner.close();
+    expect(driver.boots).toHaveLength(3);
+  });
+
+  it("waits for old VMs to exit before parallel starts", async () => {
+    limits.maxConcurrentStarts = 2;
+    vi.mocked(leftovers.remaining).mockReturnValue([42]);
+    const first = run(runner.env("a", dataDir), "true");
+    const second = run(runner.env("b", dataDir), "true");
+    await expect.poll(() => leftovers.remaining).toHaveBeenCalled();
+    expect(driver.boots).toHaveLength(0);
+    expect(leftovers.removeFiles).not.toHaveBeenCalled();
+    vi.mocked(leftovers.remaining).mockReturnValue([]);
+    await Promise.all([first, second]);
+    expect(leftovers.stopVms).toHaveBeenCalledOnce();
+  });
+
+  it("hands one slot back after both turns end, keeping the saved disk and work folder", async () => {
+    limits.maxRunningMachines = 1;
+    const a = runner.env("a", dataDir);
+    await run(a, "true");
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(Date.now() + 31_000);
+    const b = runner.env("b", dataDir);
+    const marker = join(dataDir, "expired-command");
+    const first = b.exec(`touch ${marker}`, { timeout: 2 }, context);
+    await vi.advanceTimersByTimeAsync(2_000);
+    const result = await first;
+    expect(result.ok ? "" : result.error.message).toContain(
+      "no machine slot became available within 2 seconds",
+    );
+    expect(runner.status("a").state).toBe("on");
+    idleOwners.mockResolvedValue(new Set(["a"]));
+    vi.useRealTimers();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.now() + 35_000);
+    await run(b, "true");
+    expect(existsSync(marker)).toBe(false);
+    expect(runner.status("a").state).toBe("off");
+    await runner.stop("b");
+    await run(a, "true");
+    expect(driver.boots[2]?.source.kind).toBe("checkpoint");
+    expect(driver.boots[2]?.settings.workDisk.path).toBe(
+      ownerPaths(paths, "a").workDisk,
+    );
+  });
+
+  it("does not admit the next boot until failed setup cleanup confirms exit", async () => {
+    limits.maxRunningMachines = 1;
+    driver.failSetup = true;
+    const boot = driver.boot.bind(driver);
+    const closing = vi.fn(() => Promise.reject(new Error("not closed")));
+    vi.spyOn(driver, "boot").mockImplementationOnce(
+      async (source, settings) => {
+        const vm = await boot(source, settings);
+        vi.spyOn(vm, "close").mockImplementation(closing);
+        return vm;
+      },
+    );
+    const first = runner.env("a", dataDir).exec("true", undefined, context);
+    await expect.poll(() => closing).toHaveBeenCalled();
+    driver.failSetup = false;
+    const waiting = run(runner.env("b", dataDir), "true");
+    const vm = driver.vms[0];
+    if (!vm) throw new Error("missing VM");
+    try {
+      expect(runner.status("b").state).toBe("queued");
+      expect(driver.boots).toHaveLength(1);
+    } finally {
+      vm.running = false;
+    }
+    expect((await first).ok).toBe(false);
+    await waiting;
   });
 
   it("gives each owner its own machine and work disk", async () => {

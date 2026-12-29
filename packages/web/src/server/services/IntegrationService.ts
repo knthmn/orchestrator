@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 
+import type { Context } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import {
   and,
@@ -1593,6 +1594,7 @@ export class IntegrationService {
     kindName: string,
     toolName: string,
     args: Record<string, unknown>,
+    context?: Context,
   ): Promise<Result<ToolCallResult, string>> {
     const kind = this.kind(kindName);
     const tool = kind?.tools.find((item) => item.name === toolName);
@@ -1629,7 +1631,12 @@ export class IntegrationService {
       return err(chosen.isErr() ? chosen.error : "No connection.");
     }
     audit("allowed");
-    const files = await this.#readFiles(agent, tool.files ?? {}, toolArgs);
+    const files = await this.#readFiles(
+      agent,
+      tool.files ?? {},
+      toolArgs,
+      context,
+    );
     if (typeof files === "string") {
       audit("failed");
       return err(files);
@@ -1712,6 +1719,7 @@ export class IntegrationService {
     agent: AgentRow,
     spec: Readonly<Record<string, number>>,
     args: Record<string, unknown>,
+    context?: Context,
   ): Promise<Record<string, ToolFile[]> | string> {
     let env: ExecutionEnv | undefined;
     const read: Record<string, ToolFile[]> = {};
@@ -1731,10 +1739,10 @@ export class IntegrationService {
       for (const path of paths) {
         if (env === undefined) {
           env = this.deps.runner.env(agent.id, AGENT_WORK_PATH);
-          const unreachable = await reachMachine(env);
+          const unreachable = await reachMachine(env, undefined, context);
           if (unreachable !== undefined) return unreachable;
         }
-        const file = await readToolFile(path, env);
+        const file = await readToolFile(path, env, undefined, context);
         if (typeof file === "string") return file;
         files.push(file);
       }

@@ -17,6 +17,7 @@ import type { MonitoringDto } from "@/definitions/monitoring.defn";
 
 import { type AgentRow, type AgentSort, plainPreview, GIB } from "./agentRows";
 import { MachineSpark, useMachineSparks } from "./MachineSpark";
+import { MachineState } from "./MachineState";
 
 export function AgentTable({
   rows,
@@ -278,7 +279,7 @@ function CpuCell({
   if (state !== "on")
     return (
       <span className="text-xs text-muted-foreground">
-        {state === "starting" ? <Trans>Starting</Trans> : <Trans>Off</Trans>}
+        <MachineState state={state} />
       </span>
     );
   return (

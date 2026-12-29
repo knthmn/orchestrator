@@ -511,6 +511,21 @@ describe("AgentPage", () => {
     ).toBeVisible();
   });
 
+  it("distinguishes a machine queue from a failed or idle desk", async () => {
+    fake.client.agents.list.mockResolvedValue({
+      agents: [agent],
+      machines: [{ agentId: agent.id, state: "queued" }],
+      activity: [{ agentId: agent.id, working: true, failed: false }],
+    });
+    renderWithClient(<AgentPage agent={agent} />);
+    const panel = screen.getByRole("complementary", { name: "Agent details" });
+    expect(await within(panel).findByText("Queued")).toBeVisible();
+    expect(
+      within(panel).getByText("Waiting for a machine slot."),
+    ).toBeVisible();
+    expect(screen.getByText("Working")).toBeVisible();
+  });
+
   it("folds the last run into the idle or failed status", async () => {
     const ended = new Date(Date.now() - 2 * 3_600_000);
     fake.client.agents.list.mockResolvedValue({

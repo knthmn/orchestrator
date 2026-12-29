@@ -3,6 +3,7 @@ import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import type { MachineStatus } from "./machineStats.ts";
 import type { PlaceholderRegistry } from "./placeholders.ts";
 
+export const MACHINE_START_TIMEOUT_MS = 120_000;
 export const AGENT_WORK_PATH = "/work";
 
 export type DirectMount = {
@@ -45,5 +46,6 @@ export interface Runner {
   stop(owner: string): Promise<void>;
   reset(owner: string, options: { deleteWork: boolean }): Promise<ResetResult>;
   status(owner: string): MachineStatus;
+  stopAdmission(): void;
   close(): Promise<void>;
 }

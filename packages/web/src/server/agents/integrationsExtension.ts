@@ -74,6 +74,7 @@ export function createIntegrationExtensions(
                       kind.kind,
                       tool.name,
                       args as Record<string, unknown>,
+                      context,
                     );
                     return called.isOk()
                       ? json(called.value)

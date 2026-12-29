@@ -45,7 +45,11 @@ function getContainerFromEnv() {
     database: asValue(getDatabase({ logger }, env.DATABASE_URL)),
     dataDir: asValue(resolve(env.DATA_DIR)),
     claudeCommand: asValue(env.CLAUDE_PATH ?? "claude"),
-    runner: asValue(getSharedRunner(logger, env.DATA_DIR)),
+    runner: asValue(
+      getSharedRunner(logger, env.DATA_DIR, (owners) =>
+        container.cradle.agents.idleOwners(owners),
+      ),
+    ),
     email: asFunction(
       () =>
         new EmailAdapter({
@@ -120,6 +124,7 @@ const containerInjectionMiddleware = createMiddleware().server(
       container.cradle.modelQuota.start();
       container.cradle.metricsSampler.start();
       onShutdown(container.cradle.logger, async () => {
+        container.cradle.runner.stopAdmission();
         container.cradle.attachments.stop();
         await container.cradle.modelQuota.stop();
         await container.cradle.metricsSampler.stop();

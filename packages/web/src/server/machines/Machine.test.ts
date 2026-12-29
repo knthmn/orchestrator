@@ -49,6 +49,8 @@ const DEFAULT_SETTINGS: MachineSettings = {
   cpus: 2,
   diskSize: "16G",
   workDiskSize: "32G",
+  maxRunningMachines: 6,
+  maxConcurrentStarts: 1,
   idleStopMinutes: 1,
   allowSoftwareEmulation: false,
   mounts: [],

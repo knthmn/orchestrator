@@ -55,10 +55,12 @@ export class FakeVm implements MachineVm {
   async checkpoint(path: string) {
     this.checkpoints++;
     await (this.checkpointGate ?? Promise.resolve());
+    this.running = false;
     writeFileSync(path, this.buildId);
   }
 
   close() {
+    this.running = false;
     this.closed++;
     return Promise.resolve();
   }

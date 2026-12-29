@@ -691,6 +691,7 @@ describe("agent tools", () => {
         address: `#${child.address}`,
         tags: ["project:site"],
         created_by: `#${manager.address}`,
+        machine_state: "off",
       }),
     );
   });

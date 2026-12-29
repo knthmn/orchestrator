@@ -92,6 +92,7 @@ export function createGondolinDriver(paths: MachinePaths): MachineDriver {
 }
 
 function wrapVm(vm: Vm): MachineVm {
+  let stoppingPid: number | null = null;
   let closeSsh: (() => Promise<void>) | undefined;
   const releaseSsh = async () => {
     const close = closeSsh;
@@ -124,20 +125,22 @@ function wrapVm(vm: Vm): MachineVm {
       };
     },
     isRunning() {
-      const pid = vm.getHostPid();
+      const pid = vm.getHostPid() ?? stoppingPid;
       if (pid === null) return false;
       try {
         process.kill(pid, 0);
         return true;
-      } catch {
-        return false;
+      } catch (error) {
+        return (error as NodeJS.ErrnoException).code !== "ESRCH";
       }
     },
     async checkpoint(path) {
+      stoppingPid ??= vm.getHostPid();
       await releaseSsh();
       await vm.checkpoint(path);
     },
     async close() {
+      stoppingPid ??= vm.getHostPid();
       await releaseSsh().catch(() => undefined);
       await vm.close();
     },
