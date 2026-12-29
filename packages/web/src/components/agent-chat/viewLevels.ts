@@ -1,5 +1,8 @@
 import type { ViewLevel } from "@/definitions/agent.defn";
-import type { DeskMessageSender } from "@/definitions/desk.defn";
+import {
+  isExternalData,
+  type DeskMessageSender,
+} from "@/definitions/desk.defn";
 
 import type { ChatMessage } from "./chatState";
 
@@ -36,12 +39,18 @@ function isReply(message: ChatMessage): boolean {
   );
 }
 
+function isPerson(from: DeskMessageSender | undefined) {
+  return (
+    from === undefined ||
+    from.type === "user" ||
+    (from.type === "external" && !isExternalData(from))
+  );
+}
+
 export function entryLevel(message: ChatMessage): ViewLevel {
   switch (message.role) {
     case "user":
-      return message.from === undefined || message.from.type === "user"
-        ? "people"
-        : "team";
+      return isPerson(message.from) ? "people" : "team";
     case "agent":
     case "subagent":
     case "sent":
@@ -143,7 +152,7 @@ function foldRow(
 function foldSender(message: ChatMessage): FoldSender | undefined {
   switch (message.role) {
     case "user":
-      return message.from === undefined || message.from.type === "user"
+      return !message.from || isPerson(message.from)
         ? undefined
         : { type: "sender", from: message.from };
     case "agent":

@@ -525,6 +525,23 @@ describe("AgentChat", () => {
       withdrawn: [
         { submissionId: 10, text: "two", data: sentBy("user-1") },
         { submissionId: 11, text: "theirs", data: sentBy("user-2") },
+        {
+          submissionId: 12,
+          text: "external",
+          data: {
+            ...sentBy("user-1"),
+            from: {
+              type: "external",
+              integrationId: "i1",
+              kind: "github",
+              externalUser: { id: "42" },
+              human: { userId: "user-1", name: "Ann" },
+              objectRef: "org/app#2",
+              eventKind: "comment",
+              linked: { link: "link", context: "source" },
+            },
+          },
+        },
       ],
     });
     renderChat();
@@ -569,6 +586,43 @@ describe("AgentChat", () => {
     ).toBeVisible();
     expect(within(conversation).getAllByText("two")).toHaveLength(1);
     expect(within(conversation).queryByText("Sending")).toBeNull();
+  });
+
+  it("shows only linked requests as user bubbles in People and separates provider context", async () => {
+    renderChat("people");
+    const from = {
+      type: "external" as const,
+      integrationId: "i1",
+      kind: "github",
+      externalUser: { id: "42" },
+      human: { userId: "user-1", name: "Ann" },
+      objectRef: "org/app#2",
+      eventKind: "comment",
+    };
+    const sentAt = "2026-10-31T10:00:00.000Z";
+    stream.push(
+      snapshot([
+        {
+          ...deskMessage(7, "Just data"),
+          data: { id: "m7", text: "Just data", sentAt, from },
+        },
+        {
+          ...deskMessage(8, "Merge #2"),
+          data: {
+            id: "m8",
+            text: "Merge #2",
+            sentAt,
+            from: { ...from, linked: { link: "link", context: "Merge #3" } },
+          },
+        },
+      ]),
+    );
+    expect(await screen.findByText("Merge #2")).toBeVisible();
+    expect(screen.getByText("Ann via GitHub")).toBeVisible();
+    expect(screen.queryByText("Just data")).toBeNull();
+    expect(screen.getByText("Merge #3")).not.toBeVisible();
+    await userEvent.click(screen.getByText("Integration context"));
+    expect(screen.getByText("Merge #3")).toBeVisible();
   });
 
   it("names a linked sender without marking the person unknown", async () => {
