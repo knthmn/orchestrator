@@ -1,9 +1,15 @@
-import type { AssistantMessage, Message } from "@earendil-works/pi-ai";
+import {
+  fauxToolCall,
+  type AssistantMessage,
+  type Message,
+} from "@earendil-works/pi-ai";
 import { describe, expect, it } from "vite-plus/test";
 
 import { rewriteInitialRequest } from "@/server/vendor/pi-claude-code/claude-cli";
+import { CLAUDE_CODE_MODELS } from "@/server/vendor/pi-claude-code/model-catalog";
 import {
   prepareFrames,
+  prepareMessages,
   prepareNativeTranscript,
 } from "@/server/vendor/pi-claude-code/transcript";
 
@@ -303,6 +309,45 @@ describe("Claude Code replay frames", () => {
 
     expect(frames.map((frame) => frame.type)).toEqual(["user"]);
     expect(result.messages).toEqual(wire.messages);
+  });
+
+  it("drops interrupted tools and pairs foreign calls before replay", () => {
+    const model = CLAUDE_CODE_MODELS.find((entry) => entry.id === "default");
+    if (!model) throw new Error("Missing default model");
+    const call = (id: string) => fauxToolCall("inspect", {}, { id });
+    const result = (id: string): Message => ({
+      role: "toolResult",
+      toolName: "inspect",
+      toolCallId: id,
+      content: [{ type: "text", text: "done" }],
+      isError: false,
+      timestamp: 0,
+    });
+    const prepared = prepareMessages(
+      [
+        user("Start"),
+        assistant([call("discard")], "aborted"),
+        result("discard"),
+        assistant([{ type: "text", text: "partial" }], "error"),
+        assistant([call("a:b"), call("a_b")], "toolUse"),
+        result("a_b"),
+      ],
+      model,
+    );
+    const frames = prepareFrames(prepared);
+    expect(frames.map((frame) => frame.type)).toEqual([
+      "user",
+      "assistant",
+      "user",
+    ]);
+    expect(frames[1]?.message.content).toMatchObject([
+      { id: "a_b_1" },
+      { id: "a_b" },
+    ]);
+    expect(frames[2]?.message.content).toMatchObject([
+      { tool_use_id: "a_b", content: "done", is_error: false },
+      { tool_use_id: "a_b_1", content: "No result provided", is_error: true },
+    ]);
   });
 
   it("counts only replayed answers when it places tool changes", () => {

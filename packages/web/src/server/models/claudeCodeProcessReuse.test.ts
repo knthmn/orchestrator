@@ -37,7 +37,11 @@ it.each(["thinking", "redacted", "visible"] as const)(
       user.shouldQuery = false;
       frames.push({
         type: "assistant",
-        message: { role: "assistant", content: message.content },
+        message: {
+          role: "assistant",
+          model: "synthetic",
+          content: message.content,
+        },
       });
       return message.content;
     };
