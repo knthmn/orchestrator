@@ -987,14 +987,11 @@ describe("agent tools", () => {
       reason: "Enter `openai` and `anthropic`.",
       since: first?.since,
     });
-    expect(listed).toMatchObject({
-      agentId: agent.id,
-      agentName: "Blocked Dev",
-      lastReply: { name: "Ann" },
+    expect(listed).toEqual({
+      ...replaced,
+      agentName: agent.name,
+      scopeId: agent.scopeId,
     });
-    expect(listed?.lastReply?.at.getTime()).toBeGreaterThanOrEqual(
-      first?.since.getTime() ?? Infinity,
-    );
     expect(toolResults[0]).toMatch(/^Set\./);
     expect(toolResults.at(-1)).toMatch(/longer than 500 characters|500/);
 

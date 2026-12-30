@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { call } from "@orpc/server";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { Cradle } from "@/server/cradle";
@@ -224,6 +224,46 @@ describe("agents router", () => {
           ),
         );
     }
+  });
+
+  it("keeps an archived desk's run times after a long history", async () => {
+    const agent = await call(
+      router.create,
+      { name: "History", role: "", instructions: "" },
+      context(),
+    );
+    await call(router.archive, { agentId: agent.id }, context());
+    const { database } = getContainer().cradle;
+    await database.execute(sql`
+      insert into durable_task (session_key, id, conversation_id, kind, status, abort_requested, background, record)
+      select s.key, n, 1, '"pi.generation"', 'terminal', false, false,
+        json_build_object('startedAt', n * 10, 'endedAt', n * 10 + 5,
+          'state', json_build_object('outcome', json_build_object('status',
+            case when n = 2000 then 'failed' else 'completed' end,
+            'result', json_build_object('entryId', n + 10000))))::text
+      from agent a join durable_session s on s.id = a.desk_session_id
+      cross join generate_series(1000, 2000) n
+      where a.id = ${agent.id}
+    `);
+    const record = JSON.stringify({
+      answer: 11997,
+      requestId: "a\u0000b\ud800",
+    });
+    await database.execute(sql`
+      insert into durable_submission (session_key, id, conversation_id, status, record)
+      select s.key, 999, 1, 'done', ${record}
+      from agent a join durable_session s on s.id = a.desk_session_id
+      where a.id = ${agent.id}
+    `);
+
+    const list = await call(router.list, undefined, context());
+    expect(list.activity).toContainEqual({
+      agentId: agent.id,
+      working: false,
+      failed: true,
+      lastRunStartedAt: new Date(19980),
+      lastRunEndedAt: new Date(20005),
+    });
   });
 
   it("reports a taken name", async () => {
