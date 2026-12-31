@@ -283,13 +283,7 @@ function replayedAssistantContent(message: AssistantMessage): NativeContentBlock
   const records = blocks as unknown as Record<string, unknown>[];
   if (records.some((block) => block["type"] === "tool_use")) return blocks;
   const texts = records.filter((block) => block["type"] === "text");
-  if (texts.length > 0 && texts.every(isPlaceholderText)) return [];
-  const signed = records.some(
-    (block) =>
-      block["type"] === "redacted_thinking" ||
-      (block["type"] === "thinking" && typeof block["signature"] === "string" && block["signature"] !== ""),
-  );
-  return texts.length === 0 && !signed ? [] : blocks;
+  return texts.every(isPlaceholderText) ? [] : blocks;
 }
 
 export function prepareFrames(messages: Message[]): NativeFrame[] {
