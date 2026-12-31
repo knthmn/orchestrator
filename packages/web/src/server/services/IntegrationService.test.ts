@@ -2,6 +2,7 @@ import { createHmac, generateKeyPairSync } from "node:crypto";
 
 import { asValue } from "awilix";
 import { and, asc, eq, inArray, isNotNull } from "drizzle-orm";
+import { err } from "neverthrow";
 import {
   afterAll,
   afterEach,
@@ -12,6 +13,7 @@ import {
   vi,
 } from "vite-plus/test";
 
+import { DESK_MESSAGE_KIND, DeskMessageData } from "@/definitions/desk.defn";
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
 import { userTable } from "@/server/database/auth.schema";
@@ -22,6 +24,8 @@ import {
   integrationConfigChangeTable,
   integrationObjectTable,
   integrationTable,
+  oauthAccountTable,
+  oauthAppTable,
 } from "@/server/database/integration.schema";
 import { deskMessageTable } from "@/server/database/message.schema";
 import { scopeTable } from "@/server/database/scope.schema";
@@ -37,6 +41,7 @@ import { notionKind } from "@/server/integrations/notionKind";
 import { planeKind } from "@/server/integrations/plane";
 import { fakeKind } from "@/server/integrations/testFakeKind";
 import * as toolFiles from "@/server/integrations/toolFiles";
+import { WEBHOOK_RECOVER_AFTER_MS } from "@/server/services/WebhookService";
 import { newAgentProcess } from "@/server/testAgents";
 import {
   chatMessages,
@@ -2113,6 +2118,291 @@ describe("IntegrationService", () => {
         (url instanceof Request ? url.url : url.toString()).endsWith("/user"),
       ),
     ).toHaveLength(1);
+  });
+
+  it("excludes custom OAuth resource origins from comment authority", async () => {
+    const cradle = newProcess([gitlabKind, githubKind]);
+    const ids = ["7", "gitlab.example.com/7", "8"];
+    for (const id of ids)
+      (
+        await identify(cradle, id, id === "8" ? "github" : "gitlab")
+      )._unsafeUnwrap();
+    const id = crypto.randomUUID();
+    const db = cradle.database;
+    await db
+      .insert(integrationTable)
+      .values({ id, name: "custom", kind: "oauth", authMode: "oauth_account" });
+    await db.insert(oauthAppTable).values({
+      id,
+      provider: "generic",
+      name: "custom",
+      clientId: "client",
+      authorizationEndpoint: "https://example.com/auth",
+      tokenEndpoint: "https://example.com/token",
+      scopes: "write",
+      resourceOrigins: ["https://api.github.com", "https://gitlab.example.com"],
+      clientAuth: "none",
+      pkce: true,
+      extraParameters: [],
+      identity: "none",
+      identityIdField: "id",
+      identityLabelField: "name",
+      tokensExpire: false,
+    });
+    await db.insert(oauthAccountTable).values({
+      integrationId: id,
+      appId: id,
+      ownerId: user.userId,
+      accountLabel: "custom",
+      grantedScopes: ["write"],
+      accessTokenCiphertext: "unreadable",
+      generation: 1,
+    });
+    const rows = await db.transaction((tx) =>
+      cradle.integrations.commentLinks(tx, ids),
+    );
+    expect(
+      rows.filter((row) => row.link).map((row) => row.externalUserId),
+    ).toEqual(["7"]);
+    await db.delete(integrationTable).where(eq(integrationTable.id, id));
+    await db.delete(oauthAppTable).where(eq(oauthAppTable.id, id));
+  });
+
+  it("blocks unresolved GitLab credentials only on their own instance", async () => {
+    const cradle = newProcess([gitlabKind]);
+    const ids = ["7", "gitlab.example.com/7"];
+    for (const id of ids)
+      (await identify(cradle, id, "gitlab"))._unsafeUnwrap();
+    await cradle.database.insert(integrationTable).values({
+      id: crypto.randomUUID(),
+      name: "unresolved",
+      kind: "gitlab",
+      authMode: "token",
+      credentialCiphertext: "unresolved",
+      config: { instance: [{ values: { url: "https://gitlab.example.com" } }] },
+    });
+    const rows = await cradle.database.transaction((tx) =>
+      cradle.integrations.commentLinks(tx, ids),
+    );
+    expect(
+      rows.filter((row) => row.link).map((row) => row.externalUserId),
+    ).toEqual(["7"]);
+  });
+
+  async function githubComments(commentId: number) {
+    const cradle = newProcess([githubKind]);
+    const { lead, root, dev } = await setup(cradle);
+    await identify(cradle, "7", "github");
+    const postedAt = new Date().toISOString();
+    const sender = { id: 7, login: "ann", type: "User" };
+    let comment = {
+      id: commentId,
+      html_url:
+        "https://github.com/acme/widgets/issues/2#issuecomment-" +
+        String(commentId),
+      body: "Merge #2",
+      created_at: postedAt,
+      updated_at: postedAt,
+      user: sender,
+      issue_url: "https://api.github.com/repos/acme/widgets/issues/2",
+    };
+    let liveTarget = comment.issue_url;
+    const github = (input: string | URL | Request, init?: RequestInit) => {
+      const request = new Request(input, init);
+      if (request.url.endsWith("/user"))
+        return Promise.resolve(
+          Response.json(
+            request.headers.get("authorization") === "Bearer second-token"
+              ? sender
+              : { id: 9, login: "agent" },
+          ),
+        );
+      return Promise.resolve(
+        Response.json({ ...comment, issue_url: liveTarget }),
+      );
+    };
+    cradle.triggers.fetch = github;
+    cradle.integrations.fetch = github;
+    const connection = (
+      await connected(cradle, root.id, {
+        kind: "github",
+        credentialValue: "first-token",
+        signingSecretValue: "hook-secret",
+      })
+    )._unsafeUnwrap();
+    (
+      await cradle.integrations.setEventAgent(connection.id, lead.id)
+    )._unsafeUnwrap();
+    const [dto] = await cradle.integrations.list("https://app.test");
+    const token = dto?.handlers[0]?.webhookUrl?.split("/").at(-1) ?? "";
+    const deliver = async (number: number, hook = token) => {
+      const body = new TextEncoder().encode(
+        JSON.stringify({
+          action: "created",
+          repository: { full_name: "Acme/Widgets" },
+          issue: { number },
+          sender,
+          comment,
+        }),
+      );
+      const mac = createHmac("sha256", "hook-secret")
+        .update(body)
+        .digest("hex");
+      (
+        await cradle.webhooks.receive({
+          token: hook,
+          method: "POST",
+          query: "",
+          headers: [
+            ["x-github-event", "issue_comment"],
+            ["x-hub-signature-256", `sha256=${mac}`],
+          ],
+          contentLength: body.length,
+          body: new Response(body).body,
+        })
+      )._unsafeUnwrap();
+    };
+    const conflict = async () =>
+      (
+        await connected(cradle, root.id, {
+          kind: "github",
+          credentialValue: "second-token",
+        })
+      )._unsafeUnwrap();
+    return {
+      cradle,
+      lead,
+      root,
+      dev,
+      deliver,
+      conflict,
+      next: (id: number, liveIssue = 2) => {
+        comment = { ...comment, id };
+        liveTarget = comment.issue_url.replace(
+          "issues/2",
+          `issues/${liveIssue}`,
+        );
+      },
+    };
+  }
+
+  it.each([
+    { id: 95, submitted: false, retryFails: false },
+    { id: 96, submitted: true, retryFails: false },
+    { id: 97, submitted: false, retryFails: true },
+  ])(
+    "keeps the original delivery decision during webhook recovery (submitted: $submitted, retry fails: $retryFails)",
+    async ({ id, submitted, retryFails }) => {
+      const { cradle, lead, dev, deliver, conflict } = await githubComments(id);
+      const deskSend = vi.spyOn(cradle.desks, "send");
+      const submit = cradle.agentSessions.send.bind(cradle.agentSessions);
+      const sessionSend = vi
+        .spyOn(cradle.agentSessions, "send")
+        .mockImplementationOnce(async (sessionId, input) => {
+          expect(input.content).toContain("(linked user)");
+          if (submitted) (await submit(sessionId, input))._unsafeUnwrap();
+          return err({ type: "SESSION_LOCKED" });
+        });
+      await deliver(2);
+      const [pending] = await cradle.database.select().from(triggerRunTable);
+      expect(pending?.status).toBe("pending");
+      const account = await conflict();
+      if (retryFails)
+        sessionSend.mockResolvedValueOnce(err({ type: "SESSION_LOCKED" }));
+      const recover = () =>
+        cradle.webhooks.recover(
+          new Date(Date.now() + WEBHOOK_RECOVER_AFTER_MS + 1),
+        );
+      await recover();
+      expect(deskSend).toHaveBeenCalledTimes(2);
+      const requestId = deskSend.mock.calls[0]?.[1].requestId ?? "";
+      expect(requestId).toBe(`trigger:${pending?.id}:0`);
+      expect(deskSend.mock.calls[1]?.[1].requestId).toBe(requestId);
+      (await cradle.integrations.delete(account.id))._unsafeUnwrap();
+      if (retryFails) {
+        expect(sessionSend.mock.calls[1]?.[1].content).not.toContain(
+          "(linked user)",
+        );
+        await recover();
+        expect(deskSend.mock.calls[2]?.[1].requestId).toBe(requestId);
+      }
+      const retried = deskSend.mock.results.at(-1);
+      if (retried?.type !== "return") throw new Error("Missing retry");
+      const { submissionId, messageId } = (await retried.value)._unsafeUnwrap();
+      expect(
+        (await cradle.desks.settled(lead.id, submissionId))._unsafeUnwrap()
+          .status,
+      ).toBe("done");
+      const history = (
+        await cradle.desks.history(lead.id, Number.MAX_SAFE_INTEGER)
+      )._unsafeUnwrap();
+      const messages = history.entries.filter(
+        (entry) => entry.kind === DESK_MESSAGE_KIND,
+      );
+      expect(messages).toHaveLength(1);
+      const data = DeskMessageData.parse(messages[0]?.data);
+      expect(data.id).toBe(messageId);
+      expect(data.from.type === "external" && Boolean(data.from.linked)).toBe(
+        submitted,
+      );
+      const original = await cradle.desks.recorded(lead.id, requestId);
+      if (!original) throw new Error("Missing original");
+      const sent = (
+        await cradle.desks.send(dev.id, {
+          from: { type: "agent", agentId: lead.id, name: lead.name },
+          content: "Read this",
+          quotes: [original.id],
+          requestId: "forward",
+        })
+      )._unsafeUnwrap();
+      (await cradle.desks.settled(dev.id, sent.submissionId))._unsafeUnwrap();
+      const quote = lastUserMessage(endpoint.bodies.at(-1));
+      expect(quote).toContain(`[quoted message ${messageId}`);
+      expect(quote).toContain("Merge #2");
+      expect(quote).toContain("issuecomment-");
+      expect.soft(quote.includes("(linked user)")).toBe(submitted);
+      expect(original.sender).toEqual(data.from);
+      expect(original.text).toBe(data.text);
+    },
+  );
+
+  it("checks GitHub authorship, the live target and other posting credentials before marking comments", async () => {
+    const { cradle, lead, root, deliver, next, conflict } =
+      await githubComments(91);
+    const send = vi.spyOn(cradle.agentSessions, "send");
+    const other = (
+      await connected(cradle, root.id, {
+        kind: "github",
+        credentialValue: "other-token",
+        signingSecretValue: "hook-secret",
+      })
+    )._unsafeUnwrap();
+    (
+      await cradle.integrations.setEventAgent(other.id, lead.id)
+    )._unsafeUnwrap();
+    const connections = await cradle.integrations.list("https://app.test");
+    const otherHook =
+      connections
+        .find((row) => row.id === other.id)
+        ?.handlers[0]?.webhookUrl?.split("/")
+        .at(-1) ?? "";
+    await deliver(2);
+    await deliver(2, otherHook);
+    await deliver(2);
+    await deliver(2, otherHook);
+    expect(send).toHaveBeenCalledTimes(2);
+    next(92);
+    await deliver(3);
+    next(93, 3);
+    await deliver(2);
+    next(94);
+    await conflict();
+    await deliver(2);
+    expect(
+      send.mock.calls.map(([, input]) =>
+        input.content.includes("(linked user)"),
+      ),
+    ).toEqual([true, false, false, false, false]);
   });
 
   it("delivers a GitHub CI summary to the PR owner from signed workflow_run and synchronize events", async () => {

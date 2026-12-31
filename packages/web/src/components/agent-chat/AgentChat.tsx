@@ -50,7 +50,11 @@ import {
   ATTACHMENT_MAX_MIB,
   ATTACHMENTS_PER_MESSAGE,
 } from "@/definitions/attachment.defn";
-import type { DeskDelivery, DeskQueuedMessage } from "@/definitions/desk.defn";
+import {
+  isExternalData,
+  type DeskDelivery,
+  type DeskQueuedMessage,
+} from "@/definitions/desk.defn";
 import {
   type AttachmentUploads,
   useAttachmentUploads,
@@ -641,7 +645,7 @@ function QueuedMessage({ item }: { item: DeskQueuedMessage }) {
       />
     );
   }
-  if (from?.type === "external" || from?.type === "status") {
+  if (from && isExternalData(from)) {
     return (
       <ExternalMessage
         sender={senderName(from)}
@@ -655,13 +659,17 @@ function QueuedMessage({ item }: { item: DeskQueuedMessage }) {
   return (
     <OwnMessage
       text={item.text}
+      context={from?.type === "external" ? from.linked?.context : undefined}
       note={
         sender === undefined ? (
           waiting
         ) : (
-          <>
-            {sender} · {waiting}
-          </>
+          <span className="flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1">
+            <span className="text-right [overflow-wrap:anywhere]">
+              {sender}
+            </span>
+            {waiting}
+          </span>
         )
       }
       attachments={item.data?.attachments}

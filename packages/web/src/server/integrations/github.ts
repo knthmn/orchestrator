@@ -169,6 +169,11 @@ function join(...parts) {
   return parts.filter((part) => typeof part === "string" && part.trim() !== "").join("\\n\\n");
 }
 
+function lineLocation(item) {
+  const line = item.line ?? item.original_line;
+  return item.path + (line == null ? "" : ":" + line);
+}
+
 function describe(name, body) {
   const repo = body.repository && body.repository.full_name;
   const action = body.action;
@@ -226,14 +231,32 @@ function describe(name, body) {
     const comment = body.comment;
     required(comment.path);
     required(comment.body);
-    const line = comment.line ?? comment.original_line;
     return {
       objectRef: ref(body.pull_request.number),
       kind: "review comment",
-      text: join(comment.path + (line == null ? "" : ":" + line), comment.body, comment.html_url),
+      text: join(lineLocation(comment), comment.body, comment.html_url),
     };
   }
   return undefined;
+}
+
+function commentOf(name, body) {
+  const item = name === "pull_request_review" ? body.review : body.comment;
+  if (!item || !["issue_comment", "pull_request_review_comment", "pull_request_review"].includes(name) || !Number.isSafeInteger(item.id)) return {};
+  const receipt = { commentId: name + ":" + item.id };
+  if (body.sender.type !== "User" || item.user?.id !== body.sender.id || item.user.type !== "User"
+    || !Number.isSafeInteger(body.sender.id) || !item.body?.trim()
+    || item.body.length > MAX_TEXT || item.performed_via_github_app) return receipt;
+  const issue = name === "issue_comment";
+  const url = issue ? item.issue_url : item.pull_request_url;
+  const target = "https://api.github.com/repos/" + body.repository.full_name.toLowerCase()
+    + (issue ? "/issues/" + body.issue.number : "/pulls/" + body.pull_request.number);
+  if (typeof url !== "string" || url.toLowerCase() !== target) return receipt;
+  const created = name === "pull_request_review" ? item.submitted_at : item.created_at;
+  if (!created || (item.updated_at && item.updated_at !== created)) return receipt;
+  const context = join(item.state, item.path && lineLocation(item), item.html_url);
+  if (context.length > MAX_TEXT) return receipt;
+  return { ...receipt, comment: { body: item.body, context, created } };
 }
 
 function ciSignals(name, body) {
@@ -300,9 +323,10 @@ async function handle(event, integration) {
   const account = await ownAccount(integration);
   const state = integration.account ? undefined : { ...(integration.state || {}), self: account };
   const kept = state === undefined ? {} : { state };
+  const comment = commentOf(name, body);
   if (body.sender.id === account.id) {
     integration.record({ reason: "own action" });
-    return { events: [], ...ci, ...kept, response: ok };
+    return { events: [], ...ci, ...kept, skippedCommentId: comment.commentId, response: ok };
   }
   const handle = account.login.endsWith("[bot]") ? account.login.slice(0, -5) : account.login;
   const mention = new RegExp("(^|[^A-Za-z0-9-])@" + handle + "(?![A-Za-z0-9-])", "i").test(described.text);
@@ -315,6 +339,7 @@ async function handle(event, integration) {
       parentRef: String(body.repository.full_name).toLowerCase(),
       kind: described.kind,
       text: described.text.slice(0, MAX_TEXT),
+      ...comment,
       ...(mention ? { mention: true } : {}),
     }],
     ...kept,
@@ -435,9 +460,27 @@ export const githubKind: IntegrationKind = {
   },
   allowedHosts: ["api.github.com"],
   cli: ghCli,
+  commentSource: `${API}
+async function lookup({ commentId, comment, objectRef, externalUser }, ctx) {
+  const [kind, id] = commentId.split(":");
+  const [repo, number] = objectRef.split("#");
+  const root = repoPath(repo);
+  const issue = kind === "issue_comment";
+  const review = kind === "pull_request_review";
+  const target = root + (issue ? "/issues/" : "/pulls/") + number;
+  const path = review ? target + "/reviews/" : root + (issue ? "/issues/comments/" : "/pulls/comments/");
+  const item = await api(ctx, "GET", path + id);
+  const url = issue ? item.issue_url : item.pull_request_url;
+  return String(item.id) === id && item.user?.type === "User" && String(item.user.id) === externalUser.id
+    && !item.performed_via_github_app && item.body === comment.body
+    && typeof url === "string" && url.toLowerCase() === API_URL + target
+    && (review ? item.submitted_at === comment.created : item.created_at === comment.created && item.updated_at === comment.created);
+}
+`,
   accountSource: `${API}
 async function account(_input, ctx) {
-  return (await api(ctx, "GET", "/user"))?.login;
+  const user = await api(ctx, "GET", "/user");
+  return { name: user.login, id: Number.isSafeInteger(user.id) ? String(user.id) : null };
 }
 `,
   emailSource: `${API}

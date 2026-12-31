@@ -211,6 +211,52 @@ function same(a, b) {
   return diff === 0;
 }
 
+async function directComment(body, comment, page, location, context, token) {
+  const id = locationId(comment.id);
+  const target = locationId(page?.id);
+  const author = locationId(comment.created_by?.id);
+  if (!id || !target || !author || body.entity.type !== "comment" || locationId(body.entity.id) !== id
+    || body.authors.length !== 1 || locationId(body.authors[0].id) !== author
+    || comment.original_content_deleted || !comment.created_time || comment.created_time !== comment.last_edited_time
+    || locationId(body.data?.page_id) !== target || !body.data.parent
+    || !locationId(body.data.discussion_id) || locationId(body.data.discussion_id) !== locationId(comment.discussion_id)
+    || !comment.parent || page.archived || page.in_trash || comment.created_by.type === "bot") return {};
+  if (body.data.property_id != null || comment.property_id != null) {
+    const property = body.data.property_id;
+    if (!property || property !== comment.property_id || comment.parent.type !== "page_id"
+      || body.data.parent.type !== "page" || locationId(body.data.parent.id) !== target
+      || !Object.values(page.properties ?? {}).some((item) => item.id === property)) return {};
+    context += "\nProperty: " + property;
+  } else if (location === "Location unavailable") return {};
+  let parent = comment.parent;
+  for (let depth = 0; depth < 5 && parent?.type === "block_id"; depth++) {
+    const blockId = locationId(parent.block_id);
+    if (!blockId) return {};
+    const block = await api(token, "GET", "/blocks/" + blockId, undefined, true);
+    if (locationId(block.id) !== blockId || block.archived || block.in_trash) return {};
+    parent = block.parent;
+  }
+  if (parent?.type !== "page_id" || locationId(parent.page_id) !== target) return {};
+  const parts = [], labels = [], links = [];
+  for (const item of comment.rich_text) {
+    if (item.type === "text" && typeof item.text?.content === "string" && !item.annotations?.strikethrough) {
+      if (item.plain_text !== item.text.content) return {};
+      const url = item.text.link?.url ?? item.href;
+      if (url) links.push({ label: item.plain_text, url });
+      parts.push(item.text.content);
+    } else if (item.type === "mention") {
+      labels.push({label: item.plain_text, target: item.mention?.[item.mention.type]?.id ?? item.href});
+      parts.push("[mention " + labels.length + "]");
+    } else return {};
+  }
+  const text = parts.join("");
+  context = "Page: " + target + "\n" + context;
+  if (links.length) context += "\nLinks: " + JSON.stringify(links);
+  if (labels.length) context += "\nMentions: " + JSON.stringify(labels);
+  if (!text.trim() || !comment.rich_text.some((item) => item.type === "text" && item.text.content.trim()) || text.length + context.length > ${String(TRIGGER_MESSAGE_MAX_LENGTH)}) return {};
+  return { comment: { body: text, context, created: comment.created_time } };
+}
+
 async function handle(event, integration) {
   const ok = { status: 200, body: "ok" };
   const state = { botId: integration.state?.botId ?? null, users: { ...(integration.state?.users ?? {}) } };
@@ -243,10 +289,11 @@ async function handle(event, integration) {
   const token = integration.credential;
   if (state.botId === null) state.botId = (await api(token, "GET", "/users/me")).id;
   const person = (body.authors ?? []).find((author) => author.type === "person" && author.id !== state.botId);
+  const skippedCommentId = body.type === "comment.created" ? locationId(body.entity?.id) : null;
   if (person === undefined) {
     const own = (body.authors ?? []).some((author) => author.id === state.botId);
     integration.record({ reason: own ? "own action" : "unsupported" });
-    return { events: [], state, response: ok };
+    return { events: [], skippedCommentId, state, response: ok };
   }
   const userName = async (id) => {
     if (state.users[id] !== undefined) return state.users[id];
@@ -336,14 +383,14 @@ async function handle(event, integration) {
     try { comment = await api(token, "GET", "/comments/" + body.entity.id); } catch (error) {
       if (error.status === 404) {
         integration.record({ reason: "unreadable" });
-        return { events: [], state, response: ok };
+        return { events: [], skippedCommentId, state, response: ok };
       }
       throw error;
     }
     integration.record({ objectRef: "discussion:" + comment.discussion_id });
     if (comment.created_by?.id === state.botId) {
       integration.record({ reason: "own action" });
-      return { events: [], state, response: ok };
+      return { events: [], skippedCommentId, state, response: ok };
     }
     const pageId = body.data?.page_id ?? comment.parent?.page_id;
     const parent = pageId ? await page(pageId) : null;
@@ -354,6 +401,8 @@ async function handle(event, integration) {
     const original = (plainText(comment.rich_text) || "(empty comment)") + where;
     let location = "Location unavailable";
     try { location = await commentLocation(token, body.data, comment, pageId); } catch {}
+    let direct = {};
+    try { direct = await directComment(body, comment, parent, location, where.trim() + "\n" + location, token); } catch {}
     const room = ${String(TRIGGER_MESSAGE_MAX_LENGTH)} - original.length - 1;
     const label = location.length <= room ? location : location.split("\n", 1)[0];
     return {
@@ -363,6 +412,8 @@ async function handle(event, integration) {
         ...(pageId ? { parentRef: "page:" + pageId } : {}),
         ...(ancestorRefs.length > 0 ? { ancestorRefs } : {}),
         kind: "comment",
+        ...(skippedCommentId ? { commentId: skippedCommentId } : {}),
+        ...direct,
         text: label.length <= room ? original + "\n" + label : original,
         ...(mention ? { mention: true } : {}),
       }],

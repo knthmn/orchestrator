@@ -78,11 +78,11 @@ The app opens on Agents. The table refreshes every 5 seconds and shows 25 agents
 
 ## View levels
 
-| Level  | Shows                                                                                                             |
-| ------ | ----------------------------------------------------------------------------------------------------------------- |
-| People | Messages from people and replies                                                                                  |
-| Team   | Adds messages from agents, triggers, reminders and integrations, subagent reports and the messages the agent sent |
-| All    | Adds narration, thinking and tool calls                                                                           |
+| Level  | Shows                                                                                                                         |
+| ------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| People | Dashboard messages, [linked user messages](integrations.md#linked-user-messages) and replies                                  |
+| Team   | Adds messages from agents, triggers, reminders and other integration events, subagent reports and the messages the agent sent |
+| All    | Adds narration, thinking and tool calls                                                                                       |
 
 - **Classification:** each entry gets its level from its own type, never from the run it belongs to, so a transcript shows the same rows however its messages arrived. Text from a step that an error or Stop cut off counts as narration.
 - **Switch:** People, Team and All sit under Transcript view in the agent's actions menu, with a pin on the default. A choice applies to that desk in that browser and survives a reload. View changes affect the display, not the session.
@@ -134,7 +134,7 @@ A message to an idle agent starts an answer at once. A message that arrives whil
 - The model text starts with a stamp line that names the sender and when the message was sent, in UTC to the minute, for example `[message m42 from Ann (ann@example.com), 2026-12-09 12:55 UTC]` or `[message m43 from Web Dev (#9a058e, @web), Builds the web app, 2026-12-09 13:02 UTC]`. The stamp shows the sender's address and scope slug at delivery.
 - The message text follows between `<<<m42 TAG` and `m42 TAG>>>`. `TAG` is random for each delivery.
 - A line in the text that looks like a stamp or a quote header gets a backslash before its bracket.
-- New messages identify a person by name and sign-in email, or email alone when the name is blank. Linked messages still identify the integration and remain external data. Quotes retain the original sender label.
+- New messages identify a person by name and sign-in email, or email alone when the name is blank. A [linked user message](integrations.md#linked-user-messages) names the service, appears in a user bubble and keeps provider details under Integration context. Other integration events stay in external bubbles. Quotes retain the original sender label.
 - The chat hides these lines and fences and reads the sender from the stamp.
 
 ## Quotes

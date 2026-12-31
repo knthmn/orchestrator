@@ -41,12 +41,18 @@ export const ExternalUser = z.object({
 });
 export type ExternalUser = z.infer<typeof ExternalUser>;
 
+export const LinkedComment = z.object({
+  link: z.string(),
+  context: z.string(),
+});
+
 export const ExternalEvent = z.object({
   externalUser: ExternalUser,
   objectRef: Field,
   parentRef: Field.exactOptional(),
   kind: Field,
   mention: z.boolean().exactOptional(),
+  linked: LinkedComment.exactOptional(),
   human: z.object({ userId: z.string(), name: z.string() }).exactOptional(),
 });
 export type ExternalEvent = z.infer<typeof ExternalEvent>;

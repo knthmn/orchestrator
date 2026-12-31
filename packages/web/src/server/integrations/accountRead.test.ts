@@ -13,14 +13,14 @@ it.each([
   [
     githubKind,
     "https://api.github.com/user",
-    { login: "release-bot" },
-    "release-bot",
+    { id: 3, login: "release-bot" },
+    { id: "3", name: "release-bot" },
   ],
   [
     gitlabKind,
     "https://gitlab.com/api/v4/user",
-    { username: "billing-bot" },
-    "billing-bot",
+    { id: 8, username: "billing-bot" },
+    { id: "8", name: "billing-bot" },
   ],
   [
     notionKind,

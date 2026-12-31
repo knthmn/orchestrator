@@ -38,14 +38,18 @@ import {
 } from "@/components/ui/trace";
 import { matchesAgentRef } from "@/definitions/agent.defn";
 import type { AttachmentDto } from "@/definitions/attachment.defn";
-import type { QuotedMessage } from "@/definitions/desk.defn";
+import { isExternalData, type QuotedMessage } from "@/definitions/desk.defn";
 import { orpc } from "@/lib/orpc";
 
 import { useAgentName, useAgentNames } from "./agentNamesContext";
 import { MessageAttachments } from "./Attachments";
 import { ChatMarkdown } from "./ChatMarkdown";
 import type { AssistantPart, ChatMessage } from "./chatState";
-import { QuotedDeskMessages, useSenderName } from "./QuotedMessages";
+import {
+  IntegrationContext,
+  QuotedDeskMessages,
+  useSenderName,
+} from "./QuotedMessages";
 import { SentMessageLine, ToolCallView } from "./ToolCallView";
 
 export function ChatMessageView({
@@ -255,7 +259,7 @@ function UserMessage({
   message: Extract<ChatMessage, { role: "user" }>;
 }) {
   const senderName = useSenderName();
-  if (message.from?.type === "external" || message.from?.type === "status") {
+  if (message.from && isExternalData(message.from)) {
     return (
       <ExternalMessage
         sender={senderName(message.from)}
@@ -274,7 +278,9 @@ function UserMessage({
       ""
     ) : (
       <span className="flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1">
-        {sender === undefined ? null : (
+        {sender === undefined ? null : message.from?.type === "external" ? (
+          <span className="text-right [overflow-wrap:anywhere]">{sender}</span>
+        ) : (
           <Tooltip>
             <TooltipTrigger
               aria-label={sender}
@@ -291,6 +297,11 @@ function UserMessage({
   return (
     <OwnMessage
       text={message.text}
+      context={
+        message.from?.type === "external"
+          ? message.from.linked?.context
+          : undefined
+      }
       note={note}
       attachments={message.attachments}
     />
@@ -330,10 +341,12 @@ export function ExternalMessage({
 
 export function OwnMessage({
   text,
+  context,
   note,
   attachments,
 }: {
   text: string;
+  context?: string | undefined;
   note: ReactNode;
   attachments?: readonly AttachmentDto[] | undefined;
 }) {
@@ -347,6 +360,7 @@ export function OwnMessage({
             </BubbleContent>
           </Bubble>
         )}
+        {context ? <IntegrationContext text={context} /> : null}
         <MessageAttachments attachments={attachments} className="items-end" />
         {note === "" ? null : (
           <MessageFooter className="px-0 font-normal">{note}</MessageFooter>

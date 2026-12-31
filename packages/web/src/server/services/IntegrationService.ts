@@ -266,6 +266,7 @@ export type RoutedEvent = {
   agent: AgentRow | undefined;
   human: { userId: string; name: string } | undefined;
   lookup?: EmailLookup | undefined;
+  link?: string | undefined;
 };
 
 type RouteIntegration = Pick<
@@ -643,7 +644,7 @@ export class IntegrationService {
               credentialCiphertext,
               ...(credentialCiphertext === existing.credentialCiphertext
                 ? {}
-                : { connectedAccount: null }),
+                : { connectedAccount: null, postingAccountId: null }),
               signingCiphertext,
               ...(changes.config === undefined ? {} : { config: config.value }),
               ...(changes.signingSecretValue === undefined
@@ -694,7 +695,14 @@ export class IntegrationService {
       .where(
         and(
           isNotNull(integrationTable.credentialCiphertext),
-          isNull(integrationTable.connectedAccount),
+          or(
+            isNull(integrationTable.connectedAccount),
+            and(
+              inArray(integrationTable.kind, ["github", "gitlab"]),
+              eq(integrationTable.authMode, "token"),
+              isNull(integrationTable.postingAccountId),
+            ),
+          ),
         ),
       );
     for (const row of rows) await this.#readAccount(row);
@@ -727,7 +735,7 @@ export class IntegrationService {
       if (account.value === null) return;
       await this.deps.database
         .update(integrationTable)
-        .set({ connectedAccount: account.value })
+        .set(account.value)
         .where(
           and(
             eq(integrationTable.id, integration.id),
@@ -747,7 +755,12 @@ export class IntegrationService {
 
   async #fetchAccount(
     integration: IntegrationRow,
-  ): Promise<Result<string | null, string>> {
+  ): Promise<
+    Result<
+      { connectedAccount: string; postingAccountId: string | null } | null,
+      string
+    >
+  > {
     const source = this.kind(integration.kind)?.accountSource;
     if (source === undefined || integration.credentialCiphertext === null)
       return ok(null);
@@ -760,7 +773,14 @@ export class IntegrationService {
         ),
         this.fetch ?? publicFetch,
       );
-      return account.map(accountName).mapErr(redact);
+      return account
+        .map((value) => {
+          const name = accountName(value);
+          return name === null
+            ? null
+            : { connectedAccount: name, postingAccountId: null };
+        })
+        .mapErr(redact);
     }
     const credential = await this.credential(integration);
     if (credential.isErr()) return err(credential.error);
@@ -777,10 +797,17 @@ export class IntegrationService {
       },
     );
     if (outcome.type === "error") return err(redact(outcome.message));
-    const account = accountName(outcome.value.result);
+    const result = outcome.value.result;
+    const identity =
+      typeof result === "object" && result !== null ? result : undefined;
+    const account = accountName(
+      identity && "name" in identity ? identity.name : result,
+    );
+    const postingAccountId =
+      identity && "id" in identity ? accountName(identity.id) : null;
     return account === null
       ? err("The service returned no account name.")
-      : ok(account);
+      : ok({ connectedAccount: account, postingAccountId });
   }
 
   async setEventAgent(
@@ -1988,10 +2015,74 @@ export class IntegrationService {
     return row;
   }
 
-  async #listed(kind: string, userIds: string[]) {
-    const rows = await this.deps.database
+  async verifyComment(integration: RouteIntegration, event: InboundEvent) {
+    if (!event.comment || !event.comment.body.trim()) return false;
+    if (integration.kind === "notion") return true;
+    const source = this.kind(integration.kind)?.commentSource;
+    if (!source) return false;
+    const credential = await this.credential(integration);
+    if (credential.isErr()) return false;
+    const outcome = await callLookup(
+      source,
+      event,
+      {
+        credential: credential.value.token,
+        config: this.configOf(integration),
+      },
+      {
+        allowedHosts: this.allowedHosts(integration),
+        redact: (text) => this.deps.secrets.redactor.redact(text),
+        ...(this.fetch === undefined ? {} : { fetch: this.fetch }),
+      },
+    );
+    return outcome.type === "ok" && outcome.value.result === true;
+  }
+
+  async commentLinks(tx: Transaction, userIds: string[]) {
+    return this.#listed(undefined, userIds, tx);
+  }
+
+  async #listed(kind: string | undefined, userIds: string[], tx?: Transaction) {
+    const db = tx ?? this.deps.database;
+    const connection = integrationTable;
+    const gitlabOrigin = sql`case when strpos(${externalIdentityTable.externalUserId}, '/') = 0 then 'https://gitlab.com' else 'https://' || split_part(${externalIdentityTable.externalUserId}, '/', 1) end`;
+    const origin = sql`case ${externalIdentityTable.kind} when 'github' then 'https://api.github.com' when 'gitlab' then ${gitlabOrigin} end`;
+    const oauth = db
+      .select({ id: oauthAccountTable.integrationId })
+      .from(oauthAccountTable)
+      .innerJoin(oauthAppTable, eq(oauthAppTable.id, oauthAccountTable.appId))
+      .where(sql`${origin} = any(${oauthAppTable.resourceOrigins})`);
+    const shared = db
+      .select({ id: connection.id })
+      .from(connection)
+      .where(
+        and(
+          eq(connection.kind, externalIdentityTable.kind),
+          inArray(connection.kind, ["github", "gitlab"]),
+          eq(connection.authMode, "token"),
+          isNotNull(connection.credentialCiphertext),
+          or(
+            and(
+              isNull(connection.postingAccountId),
+              or(
+                eq(connection.kind, "github"),
+                sql`coalesce(${connection.config} #>> '{instance,0,values,url}', 'https://gitlab.com') = ${gitlabOrigin}`,
+              ),
+            ),
+            eq(
+              connection.postingAccountId,
+              externalIdentityTable.externalUserId,
+            ),
+          ),
+        ),
+      );
+    const query = db
       .select({
         externalUserId: externalIdentityTable.externalUserId,
+        kind: externalIdentityTable.kind,
+        link: sql<
+          string | null
+        >`case when ${notExists(shared)} and ${notExists(oauth)} then ${externalIdentityTable.createdAt}::text end`,
         userId: userTable.id,
         name: userTable.name,
         email: userTable.email,
@@ -2000,12 +2091,17 @@ export class IntegrationService {
       .innerJoin(userTable, eq(userTable.id, externalIdentityTable.userId))
       .where(
         and(
-          eq(externalIdentityTable.kind, kind),
+          kind === undefined ? undefined : eq(externalIdentityTable.kind, kind),
           inArray(externalIdentityTable.externalUserId, userIds),
         ),
       );
+    const rows = await (tx
+      ? query.for("share", { of: externalIdentityTable })
+      : query);
     return rows.map((row) => ({
       externalUserId: row.externalUserId,
+      kind: row.kind,
+      ...(row.link ? { link: row.link } : {}),
       userId: row.userId,
       name: senderLabel(row),
     }));
@@ -2224,6 +2320,7 @@ export class IntegrationService {
       externalUserId: string;
       userId: string;
       name: string;
+      link?: string;
     }[] = [...listed];
     const lookups = new Map<string, EmailLookup>();
     if (options.ignorePeople !== true) {
@@ -2309,6 +2406,7 @@ export class IntegrationService {
       return {
         event,
         route,
+        ...(event.comment ? { link: identity?.link } : {}),
         agent: route.type === "agent" ? agents.get(route.agentId) : undefined,
         human:
           identity === undefined

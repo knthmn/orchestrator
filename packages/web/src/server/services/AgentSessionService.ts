@@ -205,6 +205,20 @@ export class AgentSessionService {
     return ok({ submissionId: submission.id });
   }
 
+  async submissionForRequest(
+    sessionId: string,
+    requestId: string,
+  ): Promise<Result<SubmissionId | undefined, AgentSessionError>> {
+    const opened = await this.#existing(sessionId);
+    if (opened.isErr()) return err(opened.error);
+    const { root } = opened.value;
+    const submission = await root.commit(
+      (tx) => tx.submissionByRequest(root.id, requestId),
+      context,
+    );
+    return ok(submission?.id);
+  }
+
   async settled(
     sessionId: string,
     submissionId: SubmissionId,

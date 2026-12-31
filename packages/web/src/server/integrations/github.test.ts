@@ -13,6 +13,7 @@ import { checkKinds } from "@/server/integrations/kinds";
 import {
   callCiRefresh,
   callHandle,
+  callLookup,
   callTool,
 } from "@/server/triggers/handlerSandbox";
 
@@ -110,6 +111,53 @@ async function handle(
 }
 
 describe("githubKind", () => {
+  it.each(["pull_request_review", "pull_request_review_comment"])(
+    "keeps only the signed and unchanged %s body separate",
+    async (name) => {
+      const review = name === "pull_request_review";
+      const sender = { ...ann, type: "User" };
+      const timestamp = "2026-01-01T09:00:00.000Z";
+      const item = {
+        id: 123,
+        user: sender,
+        state: "APPROVED",
+        path: "a.ts",
+        line: 33,
+        body: "> Quoted text\nPlease fix",
+        submitted_at: timestamp,
+        created_at: timestamp,
+        updated_at: timestamp,
+        pull_request_url: "https://api.github.com/repos/Acme/Widgets/pulls/2",
+      };
+      const event = (
+        await handle(
+          request(name, {
+            repository,
+            sender,
+            pull_request: { number: 2 },
+            action: review ? "submitted" : "created",
+            [review ? "review" : "comment"]: item,
+          }),
+        )
+      ).events[0];
+      expect(event?.comment?.body).toBe(item.body);
+      expect(event?.comment?.context).toContain("a.ts:33");
+      for (const body of [item.body, "Edited"]) {
+        const github = fakeGitHub(() => Response.json({ ...item, body }));
+        const outcome = await callLookup(
+          githubKind.commentSource ?? "",
+          event,
+          { credential: "token", config: {} },
+          { allowedHosts: githubKind.allowedHosts, fetch: github.fetch },
+        );
+        expect(outcome).toMatchObject({
+          type: "ok",
+          value: { result: body === item.body },
+        });
+      }
+    },
+  );
+
   it("is a valid kind", () => {
     expect(checkKinds([githubKind])).toHaveLength(1);
     const pattern = githubKind.objectRef?.pattern;

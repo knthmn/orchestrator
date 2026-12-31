@@ -10,11 +10,23 @@ import { useAgentNames } from "./agentNamesContext";
 import { MessageAttachments } from "./Attachments";
 import { integrationName } from "./integrationName";
 
+export function IntegrationContext({ text }: { text: string }) {
+  return (
+    <details className="max-w-full self-end text-xs text-muted-foreground">
+      <summary className="cursor-pointer py-1 sm:py-1.5 pointer-coarse:py-3.5">
+        <Trans>Integration context</Trans>
+      </summary>
+      <p className="[overflow-wrap:anywhere] whitespace-pre-wrap">{text}</p>
+    </details>
+  );
+}
+
 type QuoteView = {
   id: string;
   sender: ReactNode;
   sentAt: Date;
   text: string;
+  context: string | undefined;
   attachments?: readonly AttachmentDto[] | undefined;
   quotedIn: string | undefined;
 };
@@ -58,6 +70,9 @@ function QuotedMessages({ quotes }: { quotes: QuoteView[] }) {
               <p className="break-words whitespace-pre-wrap text-foreground">
                 {quote.text}
               </p>
+              {quote.context ? (
+                <IntegrationContext text={quote.context} />
+              ) : null}
               <MessageAttachments
                 attachments={quote.attachments}
                 className="mt-1"
@@ -133,6 +148,10 @@ export function QuotedDeskMessages({ quotes }: { quotes: QuotedMessage[] }) {
         sender: sender(quote.from),
         sentAt: new Date(quote.sentAt),
         text: quote.text,
+        context:
+          quote.from.type === "external"
+            ? quote.from.linked?.context
+            : undefined,
         attachments: quote.attachments,
         quotedIn: quote.quotedIn,
       }))}
