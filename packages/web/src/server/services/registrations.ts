@@ -20,7 +20,6 @@ import { GmailInboundService } from "@/server/services/GmailInboundService";
 import { IntegrationCliService } from "@/server/services/IntegrationCliService";
 import { IntegrationEventService } from "@/server/services/IntegrationEventService";
 import { IntegrationService } from "@/server/services/IntegrationService";
-import { MetricsImportService } from "@/server/services/MetricsImportService";
 import { MetricsRepository } from "@/server/services/MetricsRepository";
 import { MetricsSampler } from "@/server/services/MetricsSampler";
 import { MetricsService } from "@/server/services/MetricsService";
@@ -28,6 +27,7 @@ import { ModelCatalogService } from "@/server/services/ModelCatalogService";
 import { ModelPoolsService } from "@/server/services/ModelPoolsService";
 import { ModelProvidersService } from "@/server/services/ModelProvidersService";
 import { ModelQuotaService } from "@/server/services/ModelQuotaService";
+import { ModelUsageService } from "@/server/services/ModelUsageService";
 import { MonitoringService } from "@/server/services/MonitoringService";
 import { OAuthService } from "@/server/services/OAuthService";
 import { OrganizationService } from "@/server/services/OrganizationService";
@@ -47,7 +47,7 @@ export const serviceRegistrations: NameAndRegistrationPair<Cradle> = {
   metricsRepository: asClass(MetricsRepository).singleton(),
   metrics: asClass(MetricsService).singleton(),
   metricsSampler: asClass(MetricsSampler).singleton(),
-  metricsImport: asClass(MetricsImportService).singleton(),
+  modelUsage: asClass(ModelUsageService).singleton(),
   modelCatalog: asClass(ModelCatalogService).singleton(),
   modelProviders: asClass(ModelProvidersService).singleton(),
   modelPools: asClass(ModelPoolsService).singleton(),
@@ -57,7 +57,7 @@ export const serviceRegistrations: NameAndRegistrationPair<Cradle> = {
   durableStorage: asFunction(
     (deps: Cradle) =>
       new DurableStorageService(deps, {
-        onEntryAppended: deps.metricsImport.enqueueEntry,
+        onEntryAppended: deps.modelUsage.enqueueEntry,
       }),
   ).singleton(),
   agentSessions: asClass(AgentSessionService).singleton(),

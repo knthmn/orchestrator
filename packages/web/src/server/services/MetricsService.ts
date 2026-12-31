@@ -58,7 +58,6 @@ export type MetricsReadResult = {
   freshness: {
     pendingSources: number;
     oldestPendingAt: Date | null;
-    importPending: boolean;
     provisional: boolean;
     droppedGaugeSamples: number;
   };
@@ -77,10 +76,7 @@ export class MetricsService {
   private lastCleanup = 0;
 
   constructor(
-    private readonly deps: Pick<
-      Cradle,
-      "metricsRepository" | "metricsImport" | "logger"
-    >,
+    private readonly deps: Pick<Cradle, "metricsRepository" | "logger">,
   ) {}
 
   recordGauge(input: Observation): void {
@@ -156,7 +152,6 @@ export class MetricsService {
   private async tick(): Promise<void> {
     await this.flush();
     await this.deps.metricsRepository.processBatch();
-    await this.deps.metricsImport.importBatch();
     const now = Date.now();
     if (now - this.lastCleanup >= 3_600_000) {
       if (await this.deps.metricsRepository.cleanup(now))

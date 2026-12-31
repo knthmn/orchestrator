@@ -137,7 +137,6 @@ async function readPartitions(
       );
       result.truncated ||= read.truncated;
       result.freshness.provisional ||= read.freshness.provisional;
-      result.freshness.importPending ||= read.freshness.importPending;
       result.freshness.droppedGaugeSamples = Math.max(
         result.freshness.droppedGaugeSamples,
         read.freshness.droppedGaugeSamples,

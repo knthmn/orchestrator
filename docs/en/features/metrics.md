@@ -38,12 +38,12 @@ Gauge averages weight samples within each series. Summing across agents adds the
 
 A reported zero differs from a missing field. Token and cost values carry counts of reported, missing and unknown-coverage fields. Some provider adapters normalize absent fields to zero before saving results, so their stored amounts have unknown original coverage. These values are not evidence that the provider explicitly reported zero.
 
-Queries return gaps as null, alongside import/backlog status and provisional-buffer status. A partial total with missing coverage is not a complete total. Source labels identify recorded values, not guessed ownership or model identity.
+Queries return gaps as null, alongside queue backlog, the age of the oldest pending result and provisional-buffer status. A partial total with missing coverage is not a complete total. Source labels identify recorded values, not guessed ownership or model identity.
 
 ## Restart and recovery
 
 Gauge samples are held in memory until a flush, normally every 10 seconds. Buffered values can appear in local live reads before commit. A crash can lose them. During a database outage, the buffer keeps at most one minute of samples; older drops are counted. Retried writes use stable sample keys and do not add the same sample twice.
 
-Model-result ingestion is transactional with durable storage. A persistent queue survives restart, and an importer reads older persisted results in bounded pages without delaying server readiness. Import and live ingestion use the same identities to prevent duplicate counting. Sources outside retention or without a usable timestamp are skipped, not assigned today's date. Import progress and pending sources indicate when history is still catching up.
+Each model result is queued in the transaction that saves its desk entry, so both are stored or neither is. The queue survives restart, and stable identities prevent duplicate counting. Results outside retention, with a future timestamp or without a usable one are skipped, not assigned today's date. The server does not scan saved desk history, so skipped results stay missing. Pending sources indicate that queued results are still being processed.
 
 No prompts, answers, tool payloads or error text are copied into metrics storage. This feature adds no transcript access or model/compaction controls.
