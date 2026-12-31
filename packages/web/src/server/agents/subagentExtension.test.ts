@@ -428,9 +428,18 @@ describe("subagent tool", () => {
 
     await ask(cradle, lead.id, "delegate");
 
-    expect(
-      toolResults.some((result) => result.includes("dup already exists")),
-    ).toBe(true);
+    const refusals = chatMessages(
+      endpoint.bodies.findLast(
+        (body) =>
+          subagentName(body) === undefined &&
+          chatMessages(body).at(-1)?.role === "tool",
+      ),
+    ).filter(
+      (message) =>
+        message.role === "tool" &&
+        JSON.stringify(message.content).includes("dup already exists"),
+    );
+    expect(refusals).toHaveLength(1);
     expect(
       (await cradle.desks.subagents(lead.id))._unsafeUnwrap(),
     ).toHaveLength(1);
