@@ -20,6 +20,8 @@ Open **Settings** from the main navigation, then choose a section. On narrower w
 
 Each browser tab names its page and the list or section it belongs to, for example `Web Shop Manager - Agents | Agent Orchestrator`.
 
+Hover over or focus a relative time to see the exact time. `in <1m` means less than a minute remains. At that time, the label changes to “just now” for one minute.
+
 ## Pages
 
 - Setup: [Configuration](setup/configuration.md), [Sign-up](setup/sign-up.md), [Models and pools](setup/models.md).
