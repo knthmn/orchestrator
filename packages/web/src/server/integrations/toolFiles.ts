@@ -61,11 +61,10 @@ class Refused extends Error {}
 export async function reachMachine(
   env: ExecutionEnv,
   timeoutMs = MACHINE_START_TIMEOUT_MS,
+  parent: Context = BACKGROUND_CONTEXT,
 ): Promise<string | undefined> {
-  const context = withAbortSignal(
-    AbortSignal.timeout(timeoutMs),
-    BACKGROUND_CONTEXT,
-  );
+  parent.abortSignal?.throwIfAborted();
+  const context = withAbortSignal(AbortSignal.timeout(timeoutMs), parent);
   try {
     const reached = await awaitWithContext(
       env.canonicalPath("/", context),
@@ -74,6 +73,7 @@ export async function reachMachine(
     if (reached.ok) return undefined;
     throw reached.error;
   } catch (error) {
+    parent.abortSignal?.throwIfAborted();
     if (context.abortSignal?.aborted === true) {
       return `Your machine did not start within ${String(timeoutMs / 1000)} seconds, so its files could not be read.`;
     }
@@ -86,21 +86,51 @@ export async function readToolFile(
   env: ExecutionEnv,
   timeoutMs = TOOL_FILE_READ_TIMEOUT_MS,
 ): Promise<ToolFile | string> {
-  const guest = posix.normalize(path.trim());
-  const prefix = FOLDERS.find((folder) => guest.startsWith(`${folder}/`));
-  if (prefix === undefined) {
-    return `${path} is not under ${AGENT_WORK_PATH} or ${ATTACHMENTS_GUEST_PATH}.`;
-  }
-  const context = withAbortSignal(
-    AbortSignal.timeout(timeoutMs),
-    BACKGROUND_CONTEXT,
+  const file = await readGuestFile(path.trim(), env, {
+    folders: FOLDERS,
+    maxBytes: TOOL_FILE_MAX_BYTES,
+    timeoutMs,
+  });
+  if (typeof file === "string") return file;
+  const signature = SIGNATURES.find((item) =>
+    item.matches(file.bytes.subarray(0, 12)),
   );
+  if (signature === undefined) {
+    return `${path} is not a PNG, JPEG, GIF or WebP image.`;
+  }
+  return {
+    name: `${posix.parse(file.realPath).name || "image"}.${signature.extension}`,
+    type: signature.type,
+    bytes: file.bytes,
+  };
+}
+
+type GuestFile = { realPath: string; bytes: Uint8Array };
+
+export async function readGuestFile(
+  path: string,
+  env: ExecutionEnv,
+  {
+    folders,
+    maxBytes,
+    timeoutMs,
+  }: { folders: readonly string[]; maxBytes: number; timeoutMs: number },
+  parent: Context = BACKGROUND_CONTEXT,
+): Promise<GuestFile | string> {
+  const guest = posix.normalize(path);
+  const prefix = folders.find((folder) => guest.startsWith(`${folder}/`));
+  if (prefix === undefined) {
+    return `${path} is not under ${folders.join(" or ")}.`;
+  }
+  parent.abortSignal?.throwIfAborted();
+  const context = withAbortSignal(AbortSignal.timeout(timeoutMs), parent);
   try {
     return await awaitWithContext(
-      readConfined(path, guest, prefix, env, context),
+      readConfined(path, guest, prefix, maxBytes, env, context),
       context,
     );
   } catch (error) {
+    parent.abortSignal?.throwIfAborted();
     if (error instanceof Refused) return error.message;
     if (context.abortSignal?.aborted === true) {
       return `${path} could not be read from your machine within ${String(timeoutMs / 1000)} seconds.`;
@@ -113,9 +143,10 @@ async function readConfined(
   path: string,
   guest: string,
   prefix: string,
+  maxBytes: number,
   env: ExecutionEnv,
   context: Context,
-): Promise<ToolFile> {
+): Promise<GuestFile> {
   const refuse = (error: FileError | string): never => {
     throw new Refused(
       typeof error === "string" ? error : describe(path, prefix, error),
@@ -144,23 +175,13 @@ async function readConfined(
     const info = await reader.info(context);
     if (!info.ok) return refuse(info.error);
     if (info.value.kind !== "file") return refuse(`${path} is not a file.`);
-    const tooLarge = `${path} is larger than ${String(TOOL_FILE_MAX_BYTES / 1024 / 1024)} MB.`;
-    if (info.value.size > TOOL_FILE_MAX_BYTES) return refuse(tooLarge);
-    const read = await reader.read(0, TOOL_FILE_MAX_BYTES + 1, context);
+    const tooLarge = `${path} is larger than ${String(maxBytes / 1024 / 1024)} MB.`;
+    if (info.value.size > maxBytes) return refuse(tooLarge);
+    const read = await reader.read(0, maxBytes + 1, context);
     if (!read.ok) return refuse(read.error);
     const bytes = read.value;
-    if (bytes.byteLength > TOOL_FILE_MAX_BYTES) return refuse(tooLarge);
-    const signature = SIGNATURES.find((item) =>
-      item.matches(bytes.subarray(0, 12)),
-    );
-    if (signature === undefined) {
-      return refuse(`${path} is not a PNG, JPEG, GIF or WebP image.`);
-    }
-    return {
-      name: `${posix.parse(real.value).name || "image"}.${signature.extension}`,
-      type: signature.type,
-      bytes,
-    };
+    if (bytes.byteLength > maxBytes) return refuse(tooLarge);
+    return { realPath: real.value, bytes };
   } finally {
     void close(reader);
   }

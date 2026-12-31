@@ -72,6 +72,7 @@ const transcript: ChatMessage[] = [
     toScope: false,
     text: "Rebased.",
     quotes: [],
+    attachments: [],
     status: "sent",
     error: undefined,
   },

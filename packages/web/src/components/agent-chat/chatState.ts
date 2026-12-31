@@ -14,7 +14,7 @@ import {
   type ConversationHistory,
   contentText,
 } from "@/definitions/agentSession.defn";
-import type { AttachmentDto } from "@/definitions/attachment.defn";
+import type { MessageAttachment } from "@/definitions/attachment.defn";
 import {
   DESK_MESSAGE_KIND,
   DeskMessageData,
@@ -22,6 +22,7 @@ import {
   type DeskQueuedMessage,
   type DeskUpdate,
   SEND_MESSAGE_TOOL,
+  SentMessageDetails,
   messageBody,
   type QuotedMessage,
 } from "@/definitions/desk.defn";
@@ -159,7 +160,7 @@ export type ChatMessage =
       from: Exclude<DeskMessageSender, { type: "agent" }> | undefined;
       sentAt: string | undefined;
       quotes: QuotedMessage[];
-      attachments: AttachmentDto[];
+      attachments: MessageAttachment[];
     }
   | {
       role: "agent";
@@ -168,7 +169,7 @@ export type ChatMessage =
       from: Extract<DeskMessageSender, { type: "agent" }>;
       sentAt: string | undefined;
       quotes: QuotedMessage[];
-      attachments: AttachmentDto[];
+      attachments: MessageAttachment[];
     }
   | {
       role: "sent";
@@ -177,6 +178,7 @@ export type ChatMessage =
       toScope: boolean;
       text: string;
       quotes: string[];
+      attachments: MessageAttachment[];
       status: "sending" | "sent" | "failed";
       error: string | undefined;
     }
@@ -393,14 +395,16 @@ function sentMessages(
       : [];
     const trimmed = text.trim();
     const result = toolResults.get(block.id);
+    const details = SentMessageDetails.safeParse(result?.details).data;
     return [
       {
         role: "sent",
         key: `${key}-${block.id}`,
         to: recipient,
         toScope: typeof to !== "string",
-        text: trimmed,
-        quotes,
+        text: details?.text ?? trimmed,
+        quotes: details?.quotes ?? quotes,
+        attachments: details?.attachments ?? [],
         status:
           result === undefined ? "sending" : result.isError ? "failed" : "sent",
         error: result?.isError === true ? messageText(result) : undefined,

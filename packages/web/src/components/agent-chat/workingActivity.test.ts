@@ -93,6 +93,7 @@ describe("workingActivity while sending", () => {
             toScope: false,
             text: "Done",
             quotes: [],
+            attachments: [],
             status: "sending",
             error: undefined,
           },

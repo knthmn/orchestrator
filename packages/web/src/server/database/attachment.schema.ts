@@ -10,6 +10,7 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 
+import { agentTable } from "./agent.schema";
 import { userTable } from "./auth.schema";
 import { deskMessageTable } from "./message.schema";
 
@@ -20,13 +21,22 @@ export const attachmentTable = snakeCase.table(
     uploadedByUserId: text().references(() => userTable.id, {
       onDelete: "set null",
     }),
+    createdByAgentId: uuid().references(() => agentTable.id, {
+      onDelete: "set null",
+    }),
     name: text().notNull(),
     mimeType: text().notNull(),
     size: integer().notNull(),
     sha256: text().notNull(),
     createdAt: timestamp().notNull().defaultNow(),
   },
-  (table) => [index("attachment_created_at_index").on(table.createdAt)],
+  (table) => [
+    index("attachment_created_at_index").on(table.createdAt),
+    index("attachment_created_by_agent_index").on(
+      table.createdByAgentId,
+      table.createdAt,
+    ),
+  ],
 );
 
 export const deskMessageAttachmentTable = snakeCase.table(

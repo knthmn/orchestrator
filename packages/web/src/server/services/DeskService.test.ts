@@ -4,6 +4,7 @@ import type {
   SubmissionRecord,
 } from "@earendil-works/pi-durable";
 import { isNotNull } from "drizzle-orm";
+import { err } from "neverthrow";
 import {
   afterAll,
   afterEach,
@@ -11,6 +12,7 @@ import {
   describe,
   expect,
   it,
+  vi,
 } from "vite-plus/test";
 
 import type { DeskQueuedMessage } from "@/definitions/desk.defn";
@@ -397,7 +399,104 @@ describe("DeskService", () => {
       maskMessage(delivered() ?? "")
         .split("\n")
         .slice(-3),
-    ).toEqual(attachmentLines);
+    ).toEqual([
+      "[attachments of mN]",
+      "- notes.txt (text/plain, 1 B, not shared with you)",
+      "- data.bin (application/octet-stream, 1 B, not shared with you)",
+    ]);
+    expect(forwarded.notShared).toEqual([
+      { messageId: sent.messageId, name: "notes.txt" },
+      { messageId: sent.messageId, name: "data.bin" },
+    ]);
+
+    const share = vi
+      .spyOn(attachments, "share")
+      .mockRejectedValueOnce(new Error("disk full"));
+    const transfer = {
+      content: "the notes",
+      requestId: nextRequestId(),
+      from: { type: "agent" as const, agentId: lead.id, name: lead.name },
+      files: [`/attachments/${notes.id}/notes.txt`],
+      quotes: [Number(sent.messageId.slice(1))],
+    };
+    const received = () =>
+      endpoint.bodies
+        .map(lastUserMessage)
+        .filter((text) => text.includes("the notes"));
+    expect(
+      (await desks.send(helper.id, transfer))._unsafeUnwrapErr().type,
+    ).toBe("NOT_DELIVERED");
+    const lookup = vi
+      .spyOn(attachments, "forMessages")
+      .mockRejectedValueOnce(new Error("connection lost"));
+    expect(
+      (await desks.send(helper.id, transfer))._unsafeUnwrapErr().type,
+    ).toBe("NOT_DELIVERED");
+    lookup.mockRestore();
+    const session = vi
+      .spyOn(cradle.agentSessions, "send")
+      .mockResolvedValueOnce(err({ type: "SESSION_LOCKED" }));
+    expect(
+      (
+        await desks.send(helper.id, { ...transfer, files: [] })
+      )._unsafeUnwrapErr().type,
+    ).toBe("NOT_DELIVERED");
+    session.mockRestore();
+    expect(received()).toEqual([]);
+    const retried = (await desks.send(helper.id, transfer))._unsafeUnwrap();
+    const again = (await desks.send(helper.id, transfer))._unsafeUnwrap();
+    share.mockRestore();
+    expect(again).toEqual(retried);
+    expect(retried.notShared).toEqual([
+      { messageId: sent.messageId, name: "data.bin" },
+    ]);
+    await expect.poll(() => received().length).toBeGreaterThan(0);
+    expect(new Set(received()).size).toBe(1);
+    expect(received()[0]).toContain(
+      `- /attachments/${notes.id}/notes.txt (text/plain, 1 B, first added by `,
+    );
+
+    const carol = (
+      await cradle.agents.create({ name: "Carol", role: "", instructions: "" })
+    )._unsafeUnwrap();
+    await desks.send(carol.id, {
+      content: "quoting the notes",
+      requestId: nextRequestId(),
+      from: { type: "agent", agentId: helper.id, name: helper.name },
+      quotes: [Number(retried.messageId.slice(1))],
+    });
+    const quoted = () =>
+      endpoint.bodies
+        .map(lastUserMessage)
+        .find((text) => text.includes("quoting the notes"));
+    await expect.poll(quoted).toBeDefined();
+    expect(quoted()).toContain(
+      "- notes.txt (text/plain, 1 B, not shared with you)",
+    );
+    expect(quoted()).not.toContain("first added by");
+    for (const [sender, recipient] of [
+      [carol.id, helper.id],
+      [lead.id, carol.id],
+    ] as const) {
+      expect(
+        await desks.sentRequestId(
+          sender,
+          recipient,
+          Number(retried.messageId.slice(1)),
+        ),
+      ).toBeUndefined();
+    }
+
+    const refused = {
+      ...transfer,
+      content: "refused",
+      requestId: nextRequestId(),
+      files: [`/attachments/${other.id}/other.txt`],
+    };
+    expect(
+      (await desks.send(helper.id, refused))._unsafeUnwrapErr(),
+    ).toMatchObject({ type: "FILE_REFUSED" });
+    expect(await desks.recorded(helper.id, refused.requestId)).toBeUndefined();
   });
 
   it("quotes messages the sender can read, with their own stamps", async () => {

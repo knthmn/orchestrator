@@ -30,10 +30,19 @@ export type OverlayMount = {
   rewriting?: (layerId: string, name: string) => boolean;
 };
 
-export type SharedMount = DirectMount | OverlayMount;
+export type OwnerMount = {
+  hostPathOf: (owner: string) => string;
+  prepare: (owner: string) => Promise<void>;
+};
+
+export type SharedMount = DirectMount | OverlayMount | OwnerMount;
 
 export function isOverlayMount(mount: SharedMount): mount is OverlayMount {
   return "layers" in mount;
+}
+
+export function isOwnerMount(mount: SharedMount): mount is OwnerMount {
+  return "hostPathOf" in mount;
 }
 
 export type ResetResult = "reset" | "busy";

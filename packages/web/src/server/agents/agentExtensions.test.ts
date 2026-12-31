@@ -1,3 +1,6 @@
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
 import { eq, isNotNull } from "drizzle-orm";
 import {
   afterAll,
@@ -12,7 +15,9 @@ import {
 import { formatMessageId } from "@/definitions/desk.defn";
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
+import { attachmentTable } from "@/server/database/attachment.schema";
 import { deskMessageTable } from "@/server/database/message.schema";
+import { testGuestEnv } from "@/server/machines/testGuestEnv";
 import type { TestLocalRunner } from "@/server/machines/testLocalRunner";
 import { newAgentProcess } from "@/server/testAgents";
 import {
@@ -535,6 +540,148 @@ describe("agent tools", () => {
     for (const [, message] of fromAgents) {
       expect(message.delivery).toBeUndefined();
     }
+  });
+
+  it("sends files and delivers nothing when a file is refused", async () => {
+    const cradle = newProcess();
+    const alice = await newAgent(cradle, "Alice");
+    const bob = await newAgent(cradle, "Bob");
+    const root = join(cradle.dataDir, "files-guest");
+    mkdirSync(join(root, "work"), { recursive: true });
+    writeFileSync(join(root, "work", "report.txt"), "done");
+    vi.spyOn(cradle.runner, "env").mockReturnValue(testGuestEnv(root));
+    for (const [asked, text, path] of [
+      ["share", "the report", "/work/report.txt"],
+      ["share wrong", "no report", "/etc/passwd"],
+    ] as const) {
+      script.set(asked, [
+        {
+          name: "send_message",
+          arguments: { to: bob.address, text, files: [path] },
+        },
+      ]);
+    }
+
+    await ask(cradle, alice.id, "share");
+    await ask(cradle, alice.id, "share wrong");
+    vi.restoreAllMocks();
+
+    expect(toolResults.map(maskMessage)).toEqual(
+      expect.arrayContaining([
+        `Sent mN to Bob (#${bob.address}, @general) with report.txt. A reply, if any, arrives on your desk as a new message.`,
+        "/etc/passwd is not under /work. The message was not sent.",
+      ]),
+    );
+    const delivered = () =>
+      userMessages().find((text) => text.includes("the report"));
+    await expect
+      .poll(delivered)
+      .toMatch(
+        new RegExp(
+          `- /attachments/\\S+/report\\.txt \\(application/octet-stream, 4 B, first added by Alice \\(#${alice.address}, @general\\)`,
+        ),
+      );
+    const rows = await cradle.database
+      .select({ text: deskMessageTable.text })
+      .from(deskMessageTable)
+      .where(eq(deskMessageTable.recipientAgentId, bob.id));
+    expect(rows).toEqual([{ text: "the report" }]);
+  });
+
+  it("retries a failed transfer with its original bytes", async () => {
+    const cradle = newProcess();
+    const alice = await newAgent(cradle, "Alice");
+    const bob = await newAgent(cradle, "Bob");
+    const root = join(cradle.dataDir, "retry-guest");
+    const source = join(root, "work", "report.txt");
+    mkdirSync(join(root, "work"), { recursive: true });
+    writeFileSync(source, "original");
+    vi.spyOn(cradle.runner, "env").mockReturnValue(testGuestEnv(root));
+    const view = join(cradle.attachments.viewsDir, bob.id);
+    mkdirSync(cradle.attachments.viewsDir, { recursive: true });
+    writeFileSync(view, "in the way");
+    const call = (extra: object) => [
+      {
+        name: "send_message",
+        arguments: { to: bob.address, text: "retried report", ...extra },
+      },
+    ];
+    script.set("share", call({ files: ["/work/report.txt"] }));
+
+    await ask(cradle, alice.id, "share");
+    const failed = toolResults.at(-1) ?? "";
+    const id = /retry: "(m\d+)"/.exec(failed)?.[1] ?? "";
+    expect(failed).toContain(`${id} was recorded, but its delivery failed`);
+    expect(userMessages().join("\n")).not.toContain("retried report");
+    rmSync(source);
+    rmSync(view);
+    script.set("again", call({ retry: id }));
+    script.set("wrong", call({ retry: "m999999" }));
+    await ask(cradle, alice.id, "again");
+    await ask(cradle, alice.id, "wrong");
+    vi.restoreAllMocks();
+
+    expect(toolResults.some((text) => text.startsWith(`Sent ${id} `))).toBe(
+      true,
+    );
+    expect(toolResults.at(-1)).toContain("not a message you sent");
+    const rows = await cradle.database
+      .select({ id: deskMessageTable.id })
+      .from(deskMessageTable)
+      .where(eq(deskMessageTable.recipientAgentId, bob.id));
+    expect(rows.map((row) => formatMessageId(row.id))).toEqual([id]);
+    const found = await cradle.attachments.forMessages(
+      rows.map((row) => row.id),
+    );
+    const [file] = [...found.values()].flat();
+    expect(
+      readFileSync(
+        join(cradle.attachments.viewsDir, bob.id, file?.id ?? "", "report.txt"),
+        "utf8",
+      ),
+    ).toBe("original");
+  });
+
+  it("sends ten files and refuses eleven", async () => {
+    const cradle = newProcess();
+    const alice = await newAgent(cradle, "Alice");
+    const bob = await newAgent(cradle, "Bob");
+    const root = join(cradle.dataDir, "count-guest");
+    mkdirSync(join(root, "work"), { recursive: true });
+    const paths = Array.from({ length: 11 }, (_, index) => {
+      const name = `${String(index)}.txt`;
+      writeFileSync(join(root, "work", name), name);
+      return `/work/${name}`;
+    });
+    vi.spyOn(cradle.runner, "env").mockReturnValue(testGuestEnv(root));
+    for (const [asked, files] of [
+      ["eleven", paths],
+      ["ten", paths.slice(0, 10)],
+    ] as const) {
+      script.set(asked, [
+        {
+          name: "send_message",
+          arguments: { to: bob.address, text: asked, files },
+        },
+      ]);
+    }
+    const created = () =>
+      cradle.database.$count(
+        attachmentTable,
+        eq(attachmentTable.createdByAgentId, alice.id),
+      );
+
+    await ask(cradle, alice.id, "eleven");
+    expect(await created()).toBe(0);
+    await ask(cradle, alice.id, "ten");
+    vi.restoreAllMocks();
+
+    expect(await created()).toBe(10);
+    const rows = await cradle.database
+      .select({ text: deskMessageTable.text })
+      .from(deskMessageTable)
+      .where(eq(deskMessageTable.recipientAgentId, bob.id));
+    expect(rows).toEqual([{ text: "ten" }]);
   });
 
   it("forwards quoted messages and refuses quotes the sender cannot read", async () => {

@@ -142,6 +142,7 @@ A message to an idle agent starts an answer at once. A message that arrives whil
 - `send_message` takes `quote` message ids.
 - The recipient sees each quoted message unchanged, in its own fence, after a `[quoted message m17 from …, time]` line. Messages that the quoted message quoted come with it (`quoted in m…`).
 - An agent can quote the messages it sent or received and the messages quoted in those. Other ids fail.
+- Quoting does not share files. To share one, the agent lists it in `files` (see [Attachments](attachments.md#files-from-agents)).
 - The chat shows quotes collapsed under the message.
 
 ## Archiving

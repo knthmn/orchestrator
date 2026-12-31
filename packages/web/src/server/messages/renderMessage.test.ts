@@ -151,6 +151,35 @@ describe("renderMessage", () => {
     );
   });
 
+  it("names who first added a file and hides the path of an unshared one", () => {
+    const file = { id: "a", name: "a.txt", mimeType: "text/plain", size: 1 };
+    expect(
+      renderMessage({
+        id: "m9",
+        stamp: "[message m9 from Alex]",
+        text: "see",
+        attachments: [
+          { ...file, origin: { type: "user", userId: "u", name: "Ann" } },
+        ],
+        quotes: [
+          {
+            id: "m4",
+            from: { type: "user", userId: "u", name: "Ann" },
+            sentAt: "2026-01-01T00:00:00.000Z",
+            text: "old",
+            attachments: [{ ...file, id: "b", name: "b.txt", notShared: true }],
+          },
+        ],
+        tag: "abc123",
+      }).split("\n"),
+    ).toEqual(
+      expect.arrayContaining([
+        "- /attachments/a/a.txt (text/plain, 1 B, first added by Ann)",
+        "- b.txt (text/plain, 1 B, not shared with you)",
+      ]),
+    );
+  });
+
   it("makes a new random tag each time", () => {
     const tag = fenceTag();
     expect(tag).toMatch(/^[a-z0-9]{6}$/);

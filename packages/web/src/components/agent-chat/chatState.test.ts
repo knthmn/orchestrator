@@ -550,6 +550,18 @@ describe("chat state", () => {
             toolCallId: "call-1",
             toolName: "send_message",
             content: [{ type: "text", text: "Sent to Bob (@bob)." }],
+            details: {
+              text: "original review request",
+              quotes: ["m7"],
+              attachments: [
+                {
+                  id: "11111111-1111-4111-8111-111111111111",
+                  name: "a.txt",
+                  mimeType: "text/plain",
+                  size: 1,
+                },
+              ],
+            },
             isError: false,
             timestamp: 0,
           },
@@ -564,14 +576,19 @@ describe("chat state", () => {
 
     expect(summary(state)).toEqual([
       { role: "user", text: "ask bob" },
-      { role: "sent", to: "bob", text: "please review" },
+      { role: "sent", to: "bob", text: "original review request" },
       { role: "sent", to: "nobody", text: "hi" },
       { role: "assistant", text: "", status: "stopped" },
       { role: "agent", text: "looks good" },
     ]);
     expect(chatMessages(state)).toMatchObject([
       {},
-      { status: "sent", error: undefined },
+      {
+        status: "sent",
+        error: undefined,
+        quotes: ["m7"],
+        attachments: [{ name: "a.txt" }],
+      },
       { status: "failed", error: "No agent has that slug." },
       {},
       { from: bob },
