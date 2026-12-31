@@ -126,11 +126,12 @@ function comparableContent(content: AssistantMessage["content"]): unknown[] {
 // Claude can name a tool that Pi never declared. Pi's agent loop answers that
 // with a "not found" tool result the model can recover from, so the name passes
 // through rather than failing the turn.
-function piToolName(nativeName: string): string {
-  return nativeName.startsWith(TOOL_PREFIX) ? nativeName.slice(TOOL_PREFIX.length) : nativeName;
+function piToolName(nativeName: string, piNames: Map<string, string>): string {
+  const wireName = nativeName.startsWith(TOOL_PREFIX) ? nativeName.slice(TOOL_PREFIX.length) : nativeName;
+  return piNames.get(wireName) ?? wireName;
 }
 
-function nativeContent(content: NativeContentBlock[]): AssistantMessage["content"] {
+function nativeContent(content: NativeContentBlock[], piNames: Map<string, string>): AssistantMessage["content"] {
   const converted: AssistantMessage["content"] = [];
   for (const block of content) {
     if (block.type === "text") {
@@ -149,7 +150,7 @@ function nativeContent(content: NativeContentBlock[]): AssistantMessage["content
         redacted: true,
       });
     } else if (block.type === "tool_use") {
-      converted.push({ type: "toolCall", id: block.id, name: piToolName(block.name), arguments: block.input as never });
+      converted.push({ type: "toolCall", id: block.id, name: piToolName(block.name, piNames), arguments: block.input as never });
     }
   }
   return converted;
@@ -163,12 +164,14 @@ class EventTranslator {
     private readonly model: Model<any>,
     private readonly output: AssistantMessage,
     private readonly stream: AssistantMessageEventStream,
+    private readonly piNames: Map<string, string>,
   ) {}
 
   event(event: AnthropicStreamEvent): void {
     switch (event.type) {
       case "message_start":
         if (event.message.id) this.output.responseId = event.message.id;
+        if (event.message.model && event.message.model !== this.model.id) this.output.responseModel = event.message.model;
         updateUsage(this.output, this.model, event.message.usage);
         break;
       case "content_block_start":
@@ -199,7 +202,7 @@ class EventTranslator {
     usage: NativeUsage,
     initialSystemMessages?: unknown[],
   ): void {
-    const authoritative = nativeContent(message.content);
+    const authoritative = nativeContent(message.content, this.piNames);
     if (!this.sawContentEvent) {
       this.emitComplete(authoritative);
     } else if (JSON.stringify(comparableContent(this.output.content)) !== JSON.stringify(comparableContent(authoritative))) {
@@ -248,7 +251,7 @@ class EventTranslator {
       this.output.content.push({
         type: "toolCall",
         id: native.id,
-        name: piToolName(native.name),
+        name: piToolName(native.name, this.piNames),
         arguments: (native.input ?? {}) as ToolCall["arguments"],
         nativeIndex,
         partialJson: "",
@@ -395,7 +398,7 @@ export function streamClaudeCode(
         options,
         route,
       );
-      const translator = new EventTranslator(model, output, stream);
+      const translator = new EventTranslator(model, output, stream, preparedTools.piNames);
 
       stream.push({ type: "start", partial: output });
       const response = await runClaudeRequest({

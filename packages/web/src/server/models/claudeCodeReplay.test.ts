@@ -1,9 +1,15 @@
-import type { AssistantMessage, Message } from "@earendil-works/pi-ai";
+import {
+  fauxToolCall,
+  type AssistantMessage,
+  type Message,
+} from "@earendil-works/pi-ai";
 import { describe, expect, it } from "vite-plus/test";
 
 import { rewriteInitialRequest } from "@/server/vendor/pi-claude-code/claude-cli";
+import { CLAUDE_CODE_MODELS } from "@/server/vendor/pi-claude-code/model-catalog";
 import {
   prepareFrames,
+  prepareMessages,
   prepareNativeTranscript,
 } from "@/server/vendor/pi-claude-code/transcript";
 
@@ -63,7 +69,7 @@ const shape = (messages: Message[]) =>
   ]);
 
 describe("Claude Code replay frames", () => {
-  it("drops an empty answer and merges the user messages around it, as Claude Code does", () => {
+  it("drops an answer without visible text or tool calls and merges the user messages around it", () => {
     for (const empty of [
       assistant([{ type: "text", text: "(no content)" }]),
       assistant([{ type: "text", text: " (no content)\n" }]),
@@ -78,6 +84,15 @@ describe("Claude Code replay frames", () => {
       ]),
       withCarrier(assistant([]), [
         { type: "thinking", thinking: "hm", signature: "" },
+      ]),
+      withCarrier(assistant([]), [
+        { type: "thinking", thinking: "hm", signature: "sig" },
+      ]),
+      withCarrier(assistant([]), [
+        { type: "redacted_thinking", data: "synthetic" },
+      ]),
+      assistant([
+        { type: "thinking", thinking: "hm", thinkingSignature: "sig" },
       ]),
     ]) {
       expect(
@@ -96,20 +111,31 @@ describe("Claude Code replay frames", () => {
     }
   });
 
-  it("keeps answers that Claude Code keeps", () => {
-    for (const kept of [
-      assistant([
-        { type: "text", text: "hi" },
-        { type: "text", text: "(no content)" },
-      ]),
-      withCarrier(assistant([]), [
-        { type: "thinking", thinking: "hm", signature: "sig" },
-      ]),
-    ]) {
-      expect(
-        shape([user("one"), kept, user("two")]).map(([type]) => type),
-      ).toEqual(["user", "assistant", "user"]);
-    }
+  it("keeps signed thinking in an answer with visible text", () => {
+    const content = [
+      { type: "thinking", thinking: "hm", signature: "sig" },
+      { type: "text", text: "hi" },
+      { type: "text", text: "(no content)" },
+    ];
+    const frames = prepareFrames([
+      user("one"),
+      withCarrier(
+        assistant([
+          { type: "text", text: "hi" },
+          { type: "text", text: "(no content)" },
+        ]),
+        content,
+        "hi(no content)",
+      ),
+      user("two"),
+    ]);
+
+    expect(frames.map((frame) => frame.type)).toEqual([
+      "user",
+      "assistant",
+      "user",
+    ]);
+    expect(frames[1]?.message.content).toEqual(content);
   });
 
   it("keeps a tool call that follows the placeholder text", () => {
@@ -175,38 +201,6 @@ describe("Claude Code replay frames", () => {
       "user",
     ]);
     expect(frames.at(-1)?.message.content).toHaveLength(2);
-  });
-
-  it("keeps quiet thinking-only steps and drops empty ones in one history", () => {
-    const frames = prepareFrames([
-      user("one"),
-      withCarrier(assistant([]), [
-        {
-          type: "thinking",
-          thinking: "nobody needs a reply",
-          signature: "sig",
-        },
-      ]),
-      user("two"),
-      withCarrier(assistant([]), [{ type: "text", text: "(no content)" }]),
-      user("three"),
-      withCarrier(assistant([]), [
-        { type: "thinking", thinking: "still quiet", signature: "sig" },
-      ]),
-      user("four"),
-      assistant([{ type: "text", text: "(no content)" }]),
-      user("five"),
-    ]);
-
-    expect(
-      frames.map((frame) => [frame.type, frame.message.content.length]),
-    ).toEqual([
-      ["user", 1],
-      ["assistant", 1],
-      ["user", 2],
-      ["assistant", 1],
-      ["user", 2],
-    ]);
   });
 
   it("replays a long history with one empty answer as one user message fewer", () => {
@@ -303,6 +297,45 @@ describe("Claude Code replay frames", () => {
 
     expect(frames.map((frame) => frame.type)).toEqual(["user"]);
     expect(result.messages).toEqual(wire.messages);
+  });
+
+  it("drops interrupted tools and pairs foreign calls before replay", () => {
+    const model = CLAUDE_CODE_MODELS.find((entry) => entry.id === "default");
+    if (!model) throw new Error("Missing default model");
+    const call = (id: string) => fauxToolCall("inspect", {}, { id });
+    const result = (id: string): Message => ({
+      role: "toolResult",
+      toolName: "inspect",
+      toolCallId: id,
+      content: [{ type: "text", text: "done" }],
+      isError: false,
+      timestamp: 0,
+    });
+    const prepared = prepareMessages(
+      [
+        user("Start"),
+        assistant([call("discard")], "aborted"),
+        result("discard"),
+        assistant([{ type: "text", text: "partial" }], "error"),
+        assistant([call("a:b"), call("a_b")], "toolUse"),
+        result("a_b"),
+      ],
+      model,
+    );
+    const frames = prepareFrames(prepared);
+    expect(frames.map((frame) => frame.type)).toEqual([
+      "user",
+      "assistant",
+      "user",
+    ]);
+    expect(frames[1]?.message.content).toMatchObject([
+      { id: "a_b_1" },
+      { id: "a_b" },
+    ]);
+    expect(frames[2]?.message.content).toMatchObject([
+      { tool_use_id: "a_b", content: "done", is_error: false },
+      { tool_use_id: "a_b_1", content: "No result provided", is_error: true },
+    ]);
   });
 
   it("counts only replayed answers when it places tool changes", () => {

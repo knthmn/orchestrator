@@ -74,10 +74,11 @@ Refresh does not run inference. A listing does not prove account access, and omi
 
 Anthropic subscription connections send requests through the Claude Code CLI (`claude -p`), with code adapted from [pi-claude-code](https://github.com/earendil-works/pi-claude-code). Anthropic API-key connections do not need Claude Code.
 
-- **Install:** install Claude Code on the server, for example with `brew install --cask claude-code` or `npm install -g @anthropic-ai/claude-code`, or set `CLAUDE_PATH`. Settings warns when the server cannot find it.
+- **Install:** install Claude Code on the server, for example with `brew install --cask claude-code` or `npm install -g @anthropic-ai/claude-code`, or set `CLAUDE_PATH`. Settings warns when the server cannot find it. A checkout with development dependencies also has a pinned test copy, which package scripts find before the one on `PATH`. Set `CLAUDE_PATH` to choose another.
 - **Sign-in:** happens in Settings. Each request runs `claude` with the connection's access token in `CLAUDE_CODE_OAUTH_TOKEN` and the connection's config folder, `$DATA_DIR/claude/<connection id>`. `claude auth login` and `~/.claude` are not used.
 - **Environment:** `claude` gets only `PATH`, `HOME`, the temporary folder and locale variables, so server secrets do not reach it.
-- **Quiet turns:** after an answer that contains only thinking, the next request replays the desk history in a fresh Claude Code process.
+- **Replay:** the server keeps mid-session prompt updates without adding cache markers to them. It skips failed and aborted answers and their tool results. If a retained tool call has no result, the model receives an error result instead.
+- **Quiet turns:** after an answer that contains only thinking, the next request replays the desk history in a fresh Claude Code process. The replay leaves that answer out and keeps the messages around it.
 - **Tools:** Claude Code runs no tools. The model sees the agent's tools, and each tool call returns to the agent.
 - **Request content:** `claude` runs in the empty folder `$DATA_DIR/claude/<connection id>/workspace`. The server strips the environment description that Claude Code adds (working directory, git state, platform, shell). Claude Code's billing header, identity line, model name and date stay in the request.
 - **Billing:** a turn that Claude Code bills to usage credits instead of the plan fails with an error.
