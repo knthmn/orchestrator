@@ -1,5 +1,6 @@
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { Connection, RemoteExecutionEnv } from "@earendil-works/pi-env";
+import type { Logger } from "pino";
 
 import type { SshEndpoint } from "./driver.ts";
 import { MACHINE_DAEMON_PATH, type Machine } from "./Machine.ts";
@@ -10,13 +11,15 @@ export type DaemonCommand = (ssh: SshEndpoint) => readonly string[];
 
 export class MachineConnection {
   #current: Connection | undefined;
+  #closing: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly machine: MachineControl,
+    private readonly logger: Logger,
     private readonly daemonCommand: DaemonCommand = sshDaemonCommand,
   ) {
     machine.onStop(() => {
-      this.close();
+      void this.close();
     });
   }
 
@@ -28,10 +31,21 @@ export class MachineConnection {
     return this.#current;
   }
 
-  public close(): void {
-    const closing = this.#current;
+  public close(): Promise<void> {
+    const current = this.#current;
     this.#current = undefined;
-    closing?.close();
+    if (current !== undefined) {
+      const closed = current.close().catch((error: unknown) => {
+        this.logger.warn(
+          { err: error },
+          "Could not close a machine connection",
+        );
+      });
+      this.#closing = Promise.all([this.#closing, closed]).then(
+        () => undefined,
+      );
+    }
+    return this.#closing;
   }
 }
 

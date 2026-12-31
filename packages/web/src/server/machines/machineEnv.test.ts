@@ -5,12 +5,21 @@ import { join } from "node:path";
 
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
-import { localDaemon } from "@earendil-works/pi-env";
-import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
+import { Connection, localDaemon } from "@earendil-works/pi-env";
+import { pino } from "pino";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vite-plus/test";
 
 import { MachineConnection, machineEnv } from "@/server/machines/machineEnv";
 
 const context = BACKGROUND_CONTEXT;
+const logger = pino({ level: "silent" });
 
 function fakeMachine() {
   const stopListeners = new Set<() => void>();
@@ -70,11 +79,11 @@ describe("machineEnv", () => {
     dir = await realpath(await mkdtemp(join(tmpdir(), "machine-env-")));
     other = await realpath(await mkdtemp(join(tmpdir(), "machine-env-")));
     machine = fakeMachine();
-    connection = new MachineConnection(machine, () => [localDaemon()]);
+    connection = new MachineConnection(machine, logger, () => [localDaemon()]);
   });
 
   afterEach(async () => {
-    connection.close();
+    await connection.close();
     await rm(dir, { recursive: true, force: true });
     await rm(other, { recursive: true, force: true });
   });
@@ -112,6 +121,43 @@ describe("machineEnv", () => {
 
     expect(await run(env, "pwd")).toBe(dir);
     expect(machine.starts).toBe(2);
+  });
+
+  it("waits for the connection of a stopped machine and logs a failed close", async () => {
+    const env = machineEnv(machine, connection, "machine:a", dir);
+    await run(env, "true");
+    const failure = new Error("close failed");
+    let fail = () => {};
+    const close = vi.spyOn(Connection.prototype, "close").mockReturnValueOnce(
+      new Promise((_resolve, reject) => {
+        fail = () => {
+          reject(failure);
+        };
+      }),
+    );
+    const warn = vi.spyOn(logger, "warn");
+    const current = connection.get();
+    try {
+      machine.stop();
+      let closed = false;
+      const closing = connection.close().then(() => {
+        closed = true;
+      });
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(closed).toBe(false);
+
+      fail();
+      await closing;
+
+      expect(warn).toHaveBeenCalledExactlyOnceWith(
+        { err: failure },
+        expect.any(String),
+      );
+    } finally {
+      close.mockRestore();
+      warn.mockRestore();
+      await current.close();
+    }
   });
 
   it("returns the reason when the machine cannot start", async () => {

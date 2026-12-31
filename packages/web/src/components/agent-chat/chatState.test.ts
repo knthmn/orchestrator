@@ -368,7 +368,10 @@ describe("chat state", () => {
       loaded,
       change([], {
         ...running(),
-        generation: { attempt: 1, retry: { at: 1000, error: "503" } },
+        generation: {
+          attempt: 1,
+          retry: { from: 500, at: 1000, error: "503" },
+        },
       }),
     );
     expect(retrying.retry).toEqual({ attempt: 1 });

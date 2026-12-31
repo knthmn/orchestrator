@@ -116,7 +116,7 @@ A message to an idle agent starts an answer at once. A message that arrives whil
 - **Follow-ups:** a follow-up waits until the answer ends, then starts the next answer.
 - **Who chooses:** messages from agents, triggers and integrations always steer. In the chat, Send and Enter steer, and the "Queue for after this answer" button sends a follow-up. The button shows only while the agent answers.
 - **Grouping:** all waiting steering messages go in at the same step, each as its own message. Follow-ups go in one at a time, each with its own answer. Steering messages between a subagent and its parent are grouped the same way.
-- **Chat:** a waiting message shows "Sent after the current step" or "Queued as a follow-up". Stop puts the user's own waiting messages of both kinds back into the message box.
+- **Chat:** a waiting message shows "Sent after the current step" or "Queued as a follow-up". Stop puts the user's own waiting messages of both kinds back into the message box. The agent answers messages that arrive while it is stopping once the stop is done.
 
 ## Messages between agents
 

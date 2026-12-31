@@ -20,7 +20,9 @@ import {
 } from "vite-plus/test";
 
 import type { AgentSessionUpdate } from "@/definitions/agentSession.defn";
+import { SUBAGENT_REPORT_KIND } from "@/definitions/subagent.defn";
 import type { Cradle } from "@/server/cradle";
+import { agentTable } from "@/server/database/agent.schema";
 import type { Drizzle } from "@/server/database/database";
 import {
   durableEntryTable,
@@ -28,7 +30,10 @@ import {
   durableTaskTable,
 } from "@/server/database/durable.schema";
 import type { TestLocalRunner } from "@/server/machines/testLocalRunner";
-import { AgentSessionService } from "@/server/services/AgentSessionService";
+import {
+  type AgentSessionInput,
+  AgentSessionService,
+} from "@/server/services/AgentSessionService";
 import {
   DURABLE_SESSION_LOCK_NAMESPACE,
   DurableStorageService,
@@ -41,7 +46,7 @@ import {
   startFakeEndpoint,
   useEndpointAsPool,
 } from "@/server/testFakeEndpoint";
-import { useTestDependencies } from "@/server/testUtils";
+import { seededAgent, useTestDependencies } from "@/server/testUtils";
 
 describe("AgentSessionService", () => {
   const { getContainer } = useTestDependencies();
@@ -409,6 +414,71 @@ describe("AgentSessionService", () => {
       }, 10_000);
     });
 
+    async function stopWhileSending(inputs: AgentSessionInput[]) {
+      const service = newService();
+      const sessionId = await service.create();
+      holdNext = true;
+      await service.send(sessionId, { content: "stop me" });
+      await expect.poll(() => held.requests, { timeout: 10_000 }).toBe(1);
+
+      const [stopped, ...sent] = await Promise.all([
+        service.stop(sessionId),
+        ...inputs.map((input) =>
+          service.send(sessionId, { ...input, whenBusy: "followUp" }),
+        ),
+      ]);
+      const settled = [];
+      for (const result of sent) {
+        const { submissionId } = result._unsafeUnwrap();
+        settled.push(
+          (await service.settled(sessionId, submissionId))._unsafeUnwrap()
+            .status,
+        );
+      }
+      return { withdrawn: stopped._unsafeUnwrap(), settled };
+    }
+
+    it("answers every message that arrives during a stop", async () => {
+      const { withdrawn, settled } = await stopWhileSending(
+        Array.from({ length: 8 }, (_, index) => ({
+          content: `during ${String(index)}`,
+        })),
+      );
+      expect(withdrawn).toEqual([]);
+      expect(settled).toEqual(Array.from({ length: 8 }, () => "done"));
+    });
+
+    it("answers a message that arrives between overlapping stops", async () => {
+      const service = newService();
+      const sessionId = await service.create();
+      holdNext = true;
+      await service.send(sessionId, { content: "stop me" });
+      await expect.poll(() => held.requests, { timeout: 10_000 }).toBe(1);
+      await service.send(sessionId, { content: "queued" });
+
+      const [first, sent, second] = await Promise.all([
+        service.stop(sessionId),
+        service.send(sessionId, { content: "between" }),
+        service.stop(sessionId),
+      ]);
+
+      expect(first._unsafeUnwrap()).toMatchObject([{ text: "queued" }]);
+      expect(second._unsafeUnwrap()).toEqual(first._unsafeUnwrap());
+      const { submissionId } = sent._unsafeUnwrap();
+      expect(
+        (await service.settled(sessionId, submissionId))._unsafeUnwrap().status,
+      ).toBe("done");
+    });
+
+    it("withdraws subagent reports that arrive during a stop", async () => {
+      const { withdrawn, settled } = await stopWhileSending([
+        { content: "report 1", entry: { kind: SUBAGENT_REPORT_KIND } },
+        { content: "report 2", entry: { kind: SUBAGENT_REPORT_KIND } },
+      ]);
+      expect(withdrawn).toEqual([]);
+      expect(settled).toEqual(["unanswered", "unanswered"]);
+    });
+
     it("streams the answer of a full turn", async () => {
       const service = newService();
       const sessionId = await service.create();
@@ -571,6 +641,122 @@ describe("AgentSessionService", () => {
           };
         })
         .toEqual({ users: 1, answers: ["Echo: hello"] });
+    });
+
+    async function strandedInput(sessionId: string, input: AgentSessionInput) {
+      const service = newService();
+      (await service.open(sessionId))._unsafeUnwrap();
+      holdNext = true;
+      await service.send(sessionId, { content: "stop me" });
+      await expect.poll(() => held.requests, { timeout: 10_000 }).toBe(1);
+      const [, sent] = await Promise.all([
+        service.stop(sessionId, { background: true }),
+        service.send(sessionId, input),
+      ]);
+      expect((await service.queued(sessionId))._unsafeUnwrap()).toHaveLength(1);
+      await service.close();
+      return sent._unsafeUnwrap().submissionId;
+    }
+
+    it("answers a message that a restart after a stop left queued", async () => {
+      const sessionId = randomUUID();
+      const submissionId = await strandedInput(sessionId, { content: "late" });
+
+      const after = newService();
+      expect(await after.resumeInterrupted()).toBe(true);
+
+      const settled = await after.settled(sessionId, submissionId);
+      expect(settled._unsafeUnwrap().status).toBe("done");
+      expect(answerTexts(await snapshotEntries(after, sessionId))).toContain(
+        "Echo: late",
+      );
+    });
+
+    it("answers a message when a restart interrupts the stop itself", async () => {
+      const before = newService();
+      const sessionId = await before.create();
+      holdNext = true;
+      await before.send(sessionId, { content: "stop me" });
+      await expect.poll(() => held.requests, { timeout: 10_000 }).toBe(1);
+      const stopping = before.stop(sessionId).catch(() => undefined);
+      const sent = await before.send(sessionId, { content: "late" });
+      await before.close();
+      await stopping;
+
+      const after = newService();
+      expect(await after.resumeInterrupted()).toBe(true);
+
+      const { submissionId } = sent._unsafeUnwrap();
+      const settled = await after.settled(sessionId, submissionId);
+      expect(settled._unsafeUnwrap().status).toBe("done");
+    });
+
+    it("retries the recovery of a queued message after a failure", async () => {
+      const sessionId = randomUUID();
+      const submissionId = await strandedInput(sessionId, { content: "late" });
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        const after = newService();
+        (await after.open(sessionId))._unsafeUnwrap();
+        const { database } = getContainer().cradle;
+        const select = database.select.bind(database);
+        let failed = false;
+        const spy = vi
+          .spyOn(database, "select")
+          .mockImplementation((fields: Parameters<typeof select>[0]) => {
+            if (!failed && fields["id"] === agentTable.id) {
+              failed = true;
+              throw new Error("database down");
+            }
+            return select(fields);
+          });
+        try {
+          await after.resumeInterruptedIfDue();
+          await expect.poll(() => failed).toBe(true);
+        } finally {
+          spy.mockRestore();
+        }
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect((await after.queued(sessionId))._unsafeUnwrap()).toHaveLength(1);
+
+        vi.advanceTimersByTime(31_000);
+        await after.resumeInterruptedIfDue();
+        const settled = await after.settled(sessionId, submissionId);
+        expect(settled._unsafeUnwrap().status).toBe("done");
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("recovers no session once the service is closed", async () => {
+      const sessionId = randomUUID();
+      await strandedInput(sessionId, { content: "late" });
+
+      const closing = newService();
+      const resumed = closing.resumeInterrupted();
+      await closing.close();
+      await resumed;
+      await new Promise((resolve) => setTimeout(resolve, 500));
+
+      const after = newService();
+      expect((await after.queued(sessionId))._unsafeUnwrap()).toHaveLength(1);
+    });
+
+    it("does not answer a message left queued for an archived agent", async () => {
+      const { cradle } = getContainer();
+      const agent = await seededAgent(cradle);
+      const sessionId = agent.deskSessionId;
+      await strandedInput(sessionId, { content: "late" });
+      await cradle.database
+        .update(agentTable)
+        .set({ archivedAt: new Date() })
+        .where(eq(agentTable.id, agent.id));
+
+      const after = newService();
+      expect(await after.resumeInterrupted()).toBe(true);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+
+      expect((await after.queued(sessionId))._unsafeUnwrap()).toHaveLength(1);
     });
 
     it("continues a turn after the session loses its lock", async () => {
