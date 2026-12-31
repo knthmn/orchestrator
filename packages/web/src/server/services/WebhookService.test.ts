@@ -14,6 +14,7 @@ import {
   TriggerService,
 } from "@/server/services/TriggerService";
 import { WebhookService } from "@/server/services/WebhookService";
+import { oversizedBody } from "@/server/testOversizedBody";
 import { useTestDependencies } from "@/server/testUtils";
 import { webhookResponse } from "@/server/triggers/webhookResponse";
 
@@ -245,16 +246,13 @@ describe("WebhookService", () => {
     expect(unknown.status).toBe(404);
 
     expect((await call({ body: "x".repeat(2000) })).status).toBe(413);
-    const streamed = new ReadableStream<Uint8Array>({
-      start(controller) {
-        controller.enqueue(new TextEncoder().encode("x".repeat(800)));
-        controller.enqueue(new TextEncoder().encode("x".repeat(800)));
-        controller.close();
-      },
-    });
-    expect(
-      (await call({ body: streamed, duplex: "half" } as RequestInit)).status,
-    ).toBe(413);
+    const streamed = await call({
+      body: oversizedBody(1024),
+      duplex: "half",
+    } as RequestInit);
+    expect(streamed.status).toBe(413);
+    expect(await webhooks.requests(trigger.id, 10)).toHaveLength(0);
+    expect(fake.sent).toHaveLength(0);
 
     for (let index = 0; index < 3; index++) {
       expect((await call()).status).toBe(200);

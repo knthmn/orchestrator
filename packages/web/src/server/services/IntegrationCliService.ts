@@ -19,6 +19,7 @@ import { join } from "node:path";
 
 import { err, ok, type Result } from "neverthrow";
 
+import { readLimitedBody } from "@/lib/readLimitedBody";
 import type { Cradle } from "@/server/cradle";
 import {
   checkStaticElf,
@@ -291,20 +292,8 @@ export class IntegrationCliService implements IntegrationClis {
         return err(`the download failed with HTTP ${String(response.status)}`);
       }
       if (response.body === null) return err("the download is empty");
-      const chunks: Uint8Array[] = [];
-      let total = 0;
-      const reader = response.body.getReader();
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        total += value.length;
-        if (total > MAX_ARCHIVE_BYTES) {
-          await reader.cancel().catch(() => undefined);
-          return err("the download is too large");
-        }
-        chunks.push(value);
-      }
-      return ok(Buffer.concat(chunks));
+      const bytes = await readLimitedBody(response.body, MAX_ARCHIVE_BYTES);
+      return bytes === undefined ? err("the download is too large") : ok(bytes);
     } catch (error) {
       return err(`the download failed: ${message(error)}`);
     } finally {

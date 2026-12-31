@@ -4,6 +4,7 @@ import {
   ENDPOINT_MODEL_ID_MAX_LENGTH,
   type EndpointModelListDto,
 } from "@/definitions/modelConnection.defn";
+import { readLimitedBody } from "@/lib/readLimitedBody";
 import { errorText } from "@/server/models/errorText";
 
 const MODEL_LIST_TIMEOUT_MS = 10_000;
@@ -19,7 +20,7 @@ export async function fetchEndpointModelIds(
   baseUrl: string,
   key: string | undefined,
 ): Promise<EndpointModelListDto> {
-  let text: string | undefined;
+  let bytes: Uint8Array | undefined;
   try {
     const response = await fetch(`${baseUrl}/models`, {
       headers: {
@@ -37,18 +38,18 @@ export async function fetchEndpointModelIds(
         detail: String(response.status),
       };
     }
-    text = await readLimited(response);
+    bytes = await readLimitedBody(response.body, MODEL_LIST_MAX_BYTES);
   } catch (error) {
     return isTimeout(error)
       ? { ok: false, reason: "timeout", detail: null }
       : { ok: false, reason: "unreachable", detail: errorText(error) };
   }
-  if (text === undefined) {
+  if (bytes === undefined) {
     return { ok: false, reason: "tooLarge", detail: null };
   }
   let body: unknown;
   try {
-    body = JSON.parse(text);
+    body = JSON.parse(new TextDecoder().decode(bytes));
   } catch {
     return { ok: false, reason: "invalid", detail: null };
   }
@@ -63,24 +64,6 @@ export async function fetchEndpointModelIds(
     if (ids.size >= MODEL_LIST_MAX_IDS) break;
   }
   return { ok: true, ids: [...ids].sort((a, b) => a.localeCompare(b)) };
-}
-
-async function readLimited(response: Response): Promise<string | undefined> {
-  const reader = response.body?.getReader();
-  if (reader === undefined) return "";
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > MODEL_LIST_MAX_BYTES) {
-      await reader.cancel();
-      return undefined;
-    }
-    chunks.push(value);
-  }
-  return new TextDecoder().decode(Buffer.concat(chunks));
 }
 
 function isTimeout(error: unknown): boolean {

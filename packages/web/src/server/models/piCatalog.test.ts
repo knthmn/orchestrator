@@ -7,6 +7,7 @@ import {
   fetchPiCatalog,
   PiCatalogUnsupportedError,
 } from "@/server/models/piCatalog";
+import { oversizedBody } from "@/server/testOversizedBody";
 
 function respond(body: unknown, headers?: HeadersInit) {
   const fetch = vi
@@ -170,8 +171,19 @@ describe("public supplier catalog", () => {
     for (let i = 0; i < 3; i++)
       await expect(fetchPiCatalog("google")).rejects.not.toThrow(/private/);
   });
+  it("rejects invalid UTF-8 even in an unused field", async () => {
+    const body = new TextEncoder().encode('{"models":[],"note":"?"}');
+    body[body.indexOf(0x3f)] = 0xff;
+    vi.stubGlobal("fetch", () => Promise.resolve(new Response(body)));
+    await expect(fetchPiCatalog("openai")).rejects.toThrow(
+      "Invalid pi model catalog",
+    );
+  });
+
   it("rejects oversized bodies and unsafe returned validators", async () => {
-    respond(["x".repeat(2 * 1024 * 1024)]);
+    vi.stubGlobal("fetch", () =>
+      Promise.resolve(new Response(oversizedBody(2 * 1024 * 1024))),
+    );
     await expect(fetchPiCatalog("openai")).rejects.toThrow(
       "Invalid pi model catalog",
     );

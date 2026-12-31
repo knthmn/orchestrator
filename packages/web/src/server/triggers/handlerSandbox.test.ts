@@ -3,6 +3,7 @@ import { createHmac } from "node:crypto";
 
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { oversizedBody } from "@/server/testOversizedBody";
 import {
   callTool,
   checkHandler,
@@ -357,14 +358,16 @@ describe("runHandler", () => {
     expect(looping.log.length).toBeLessThanOrEqual(21);
     expect(JSON.stringify(looping.log).length).toBeLessThan(100_000);
 
-    const big = fakeFetch(() => new Response("x".repeat(6 * 1024 * 1024)));
+    const big = fakeFetch(() => new Response(oversizedBody(5 * 1024 * 1024)));
     const large = await runHandler(
       `async function handle() { await fetch("https://api.example.com/"); return {}; }`,
       event,
       trigger,
       { allowedHosts: ["api.example.com"], fetch: big },
     );
-    expect(large).toMatchObject({ type: "error", message: /larger than/ });
+    expect(large.type === "error" && large.message).toContain(
+      "larger than 5120 KB",
+    );
   });
 
   it("does not count time spent waiting on fetches as CPU", async () => {

@@ -16,6 +16,7 @@ import {
   type TriggerResponse,
   WEBHOOK_RESPONSE_BODY_MAX_BYTES,
 } from "@/definitions/trigger.defn";
+import { readLimitedBody } from "@/lib/readLimitedBody";
 import { publicFetch } from "@/server/triggers/hosts";
 
 const HANDLER_REDIRECT_MAX = 5;
@@ -717,13 +718,19 @@ async function fetchAllowed(
       }
       continue;
     }
+    const bytes = await readLimitedBody(response.body, byteLimit);
+    if (bytes === undefined) {
+      throw new HandlerError(
+        `The response body is larger than ${String(byteLimit / 1024)} KB.`,
+      );
+    }
     return {
       status: response.status,
       statusText: response.statusText,
       url: url.href,
       redirected: redirects > 0,
       headers: [...response.headers],
-      body: await readLimited(response, byteLimit),
+      body: bytes,
     };
   }
 }
@@ -744,35 +751,6 @@ function checkUrl(value: string, allowed: Set<string>): URL {
     );
   }
   return url;
-}
-
-async function readLimited(
-  response: Response,
-  byteLimit: number,
-): Promise<Uint8Array> {
-  if (response.body === null) return new Uint8Array();
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > byteLimit) {
-      await reader.cancel();
-      throw new HandlerError(
-        `The response body is larger than ${String(byteLimit / 1024)} KB.`,
-      );
-    }
-    chunks.push(value);
-  }
-  const bytes = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return bytes;
 }
 
 function loadFunction(
