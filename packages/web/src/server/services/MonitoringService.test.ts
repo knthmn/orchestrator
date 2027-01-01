@@ -9,6 +9,7 @@ import { agentTable } from "@/server/database/agent.schema";
 import { metricSeriesTable } from "@/server/database/metrics.schema";
 import { modelConnectionTable } from "@/server/database/models.schema";
 import { monitoringRouter } from "@/server/endpoints/monitoring.router";
+import { extractModelUsage } from "@/server/metrics/modelUsage";
 import { useTestDependencies } from "@/server/testUtils";
 
 import {
@@ -363,6 +364,109 @@ describe("Monitoring reads", () => {
       missingCount: 1,
     });
     expect(data.effectiveFrom).toBe(start);
+  });
+  it("leaves missing usage between idle intervals without marking it as downtime", async () => {
+    const {
+      database,
+      scopes,
+      monitoring,
+      metricsRepository,
+      metrics,
+      modelPools,
+    } = getContainer().cradle;
+    const id = randomUUID();
+    await database.insert(agentTable).values({
+      id,
+      scopeId: (await scopes.first()).id,
+      address: id.slice(0, 6),
+      name: id,
+      role: "",
+      instructions: "",
+      poolId: await modelPools.defaultPoolId(),
+      deskSessionId: id,
+      tags: ["build", "review"],
+    });
+    const now = Math.floor(Date.now() / 10000) * 10000 - 600000;
+    const start = now - 30000;
+    const sources = extractModelUsage(
+      {
+        model: [
+          { role: "assistant", timestamp: start + 11000, usage: { input: 0 } },
+        ],
+      },
+      { agentId: id, sessionKey: 1, entryId: 1, subagent: undefined },
+      now,
+    );
+    for (const source of sources) {
+      await database.transaction((tx) =>
+        metricsRepository.enqueue(tx, source, now),
+      );
+    }
+    await metricsRepository.processBatch();
+    const query = {
+      metric: "tokens_output",
+      range: { from: start, to: now },
+      stepSeconds: 10,
+      group: "all",
+      agentIds: [id] as string[],
+    } as const;
+    const unrecorded = (await monitoring.read(query, now))._unsafeUnwrap();
+    expect(unrecorded.bands).toEqual([
+      { kind: "not_recorded", from: start, to: start + 10000 },
+      { kind: "not_recorded", from: start + 20000, to: now },
+    ]);
+    const idleModel = {
+      ...query,
+      range: { from: start, to: start + 10000 },
+      group: "model",
+    } as const;
+    expect(
+      (await monitoring.read(idleModel, now))._unsafeUnwrap().series,
+    ).toEqual([]);
+    for (const at of [start, start + 10000, start + 20000])
+      metrics.recordGauge({
+        metric: "running_machines",
+        labels: {},
+        at,
+        value: 0,
+        sourceKey: `sample:${at}`,
+      });
+    expect(
+      (await monitoring.read(idleModel, now))._unsafeUnwrap().series,
+    ).toMatchObject([
+      {
+        kind: "total",
+        points: [{ value: 0, amount: null, reportedCount: 0, missingCount: 0 }],
+      },
+    ]);
+    for (const metric of ["tokens_output", "cost_usd"] as const) {
+      const data = (
+        await monitoring.read({ ...query, metric }, now)
+      )._unsafeUnwrap();
+      expect(data.bands).toEqual([]);
+      expect(data.series[0]?.points).toMatchObject([
+        { value: 0, amount: null, missingCount: 0 },
+        { value: null, amount: null, missingCount: 1 },
+        { value: 0, amount: null, missingCount: 0 },
+      ]);
+    }
+    const tags = (
+      await monitoring.read({ ...query, group: "tag" }, now)
+    )._unsafeUnwrap();
+    expect(tags.series).toHaveLength(2);
+    expect(tags.overall?.[1]).toMatchObject({
+      value: null,
+      amount: null,
+      missingCount: 1,
+    });
+    const input = (
+      await monitoring.read({ ...query, metric: "tokens_input" }, now)
+    )._unsafeUnwrap();
+    expect(input.series[0]?.points[1]).toMatchObject({
+      value: 0,
+      amount: 0,
+      unknownCoverageCount: 1,
+    });
   });
   it("filters by tag and kind, groups by kind and sums cached input", async () => {
     const { database, scopes, modelPools, metricsRepository, monitoring } =

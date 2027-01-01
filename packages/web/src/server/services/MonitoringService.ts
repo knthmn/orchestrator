@@ -279,7 +279,20 @@ export class MonitoringService {
       input.metric === "tokens_input" ? share(values, 1) : undefined;
     let series: MonitoringSeriesDto[];
     let overall: MonitoringPointDto[] | undefined;
-    if (byTag) {
+    const samples = heartbeat.value.groups[0]?.points ?? [];
+    const recorded = recordedBuckets(samples, stepSeconds, now);
+    if (counter && !byAgent && !read.groups.length && recorded.some(Boolean)) {
+      series = [
+        {
+          key: "total",
+          kind: "total",
+          name: "",
+          points: samples.map((sample) =>
+            displayPoint({ ...sample, value: null }, input.metric),
+          ),
+        },
+      ];
+    } else if (byTag) {
       const tags = new Map(selected.map((row) => [row.id, row.tags]));
       const agents = read.groups.map((g) => ({
         tags: tags.get(g.key) ?? [],
@@ -334,22 +347,19 @@ export class MonitoringService {
         counter,
       );
     }
-    const recorded = recordedBuckets(
-      heartbeat.value.groups[0]?.points ?? [],
-      stepSeconds,
-      now,
-    );
     const single = machineMetrics.has(input.metric) && selected.length === 1;
     const unfilled = overall ?? mergePoints(series.map((s) => s.points));
     const bands = emptyBands(unfilled, recorded, single, now);
+    const totals = system
+      ? unfilled
+      : fillRecorded(unfilled, recorded, now, counter);
     if (!system) {
       series = series.map((s) => ({
         ...s,
-        points: fillRecorded(s.points, recorded, now),
+        points: fillRecorded(s.points, recorded, now, counter),
       }));
-      if (overall) overall = fillRecorded(overall, recorded, now);
+      if (overall) overall = totals;
     }
-    const totals = overall ?? mergePoints(series.map((s) => s.points));
     const peakSource =
       !counter && (system || single) && read.groups.length === 1
         ? read.groups[0]?.points.map((p) =>
@@ -621,20 +631,27 @@ function share(reads: MonitoringRead[], part: number): number | null {
   return total > 0 ? (sums[part] ?? 0) / total : null;
 }
 
+function hasObservation(point: MonitoringPointDto) {
+  return (
+    point.value !== null ||
+    point.amount !== null ||
+    point.missingCount > 0 ||
+    point.unknownCoverageCount > 0
+  );
+}
+
 function fillRecorded(
   points: MonitoringPointDto[],
   recorded: boolean[],
   now: number,
+  counter: boolean,
 ): MonitoringPointDto[] {
   return points.map((point, index) =>
-    point.value === null && recorded[index] && point.at <= now
+    !hasObservation(point) && recorded[index] && point.at <= now
       ? {
           ...point,
           value: 0,
-          amount:
-            point.amount === null && point.elapsedSeconds > 0
-              ? 0
-              : point.amount,
+          amount: !counter && point.elapsedSeconds > 0 ? 0 : null,
         }
       : point,
   );
@@ -648,7 +665,7 @@ export function emptyBands(
 ): MonitoringDto["bands"] {
   const bands: MonitoringDto["bands"] = [];
   for (const [index, point] of points.entries()) {
-    if (point.value !== null || point.end > now) continue;
+    if (hasObservation(point) || point.end > now) continue;
     const kind = !recorded[index] ? "not_recorded" : single ? "off" : undefined;
     if (kind === undefined) continue;
     const last = bands.at(-1);
@@ -676,11 +693,7 @@ export function peakOf(
 }
 
 function withData(series: MonitoringSeriesDto[]): MonitoringSeriesDto[] {
-  const found = series.filter((s) =>
-    s.points.some(
-      (p) => p.value !== null || p.missingCount + p.unknownCoverageCount > 0,
-    ),
-  );
+  const found = series.filter((s) => s.points.some(hasObservation));
   return found.length > 0 ? found : series.slice(0, 1);
 }
 

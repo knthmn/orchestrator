@@ -33,7 +33,9 @@ One row group per subscription connection that reported quota, and one row per w
 
 ## Lines, gaps and peaks
 
-A recorded zero draws on the baseline. A gray band means nothing was recorded, for example while the app was stopped. On a single machine's graph, a hatched band means the machine was off. Only the widest band of each kind is labelled.
+Recorded idle time and a measured zero both draw a line at zero. For each token or cost graph, the tooltip shows **No reading** at a gap where calls were recorded but none supplied that value. Totals include only available amounts. The heading shows **No reading** when every call lacks the value or the range has no recordings.
+
+A gray band means nothing was recorded, for example while the app was stopped. On a single machine's graph, a hatched band means the machine was off. Only the widest band of each kind is labelled.
 
 A dotted line marks the peak when the series varies. For system and single-machine graphs it uses the highest reading inside a bucket, so a short spike stays visible on long ranges.
 
