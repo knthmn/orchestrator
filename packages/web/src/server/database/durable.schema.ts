@@ -98,6 +98,11 @@ export const durableTaskTable = snakeCase.table(
     index().on(table.sessionKey, table.kind, table.id),
     index().on(table.sessionKey, table.abortRequested, table.id),
     index().on(table.sessionKey, table.background, table.id),
+    index("durable_task_active_generation_index")
+      .on(table.sessionKey, table.conversationId)
+      .where(
+        sql`${table.kind} = '"pi.generation"' and ${table.status} <> 'terminal'`,
+      ),
   ],
 );
 
@@ -109,10 +114,21 @@ export const durableSubmissionTable = snakeCase.table(
     conversationId: recordId().notNull(),
     requestId: text(),
     status: text().notNull(),
+    answerId: recordId().generatedAlwaysAs(sql`
+      case when status = 'done' then
+        (replace(record, '\\u', '\\u005cu')::jsonb->>'answer')::bigint
+      end
+    `),
     record: text().notNull(),
   },
   (table) => [
     primaryKey({ columns: [table.sessionKey, table.id] }),
+    index("durable_submission_done_answer_index")
+      .on(table.sessionKey, table.conversationId, table.id, table.answerId)
+      .where(sql`${table.status} = 'done'`),
+    index("durable_submission_placed_index")
+      .on(table.sessionKey, table.conversationId)
+      .where(sql`${table.status} = 'placed'`),
     index().on(table.sessionKey, table.conversationId, table.requestId),
     index().on(table.sessionKey, table.conversationId, table.id),
     index().on(table.sessionKey, table.status, table.id),

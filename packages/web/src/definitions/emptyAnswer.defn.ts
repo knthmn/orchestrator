@@ -1,4 +1,4 @@
-export const EMPTY_ANSWER_PLACEHOLDER = "(no content)";
+const EMPTY_ANSWER_PLACEHOLDER = "(no content)";
 
 export function isBlankAnswerText(text: string): boolean {
   const trimmed = text.trim();

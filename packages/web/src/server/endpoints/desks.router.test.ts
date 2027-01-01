@@ -77,6 +77,21 @@ describe("desks router", () => {
     await endpoint.close();
   });
 
+  it("lists only attention details and agent identity, without any reply history", async () => {
+    const { attention } = getContainer().cradle;
+    const lead = await seededAgent(getContainer().cradle);
+    const flag = await attention.require(lead.id, "Check the build");
+    try {
+      await expect(
+        call(router.attention, undefined, context()),
+      ).resolves.toEqual({
+        entries: [{ ...flag, agentName: lead.name, scopeId: lead.scopeId }],
+      });
+    } finally {
+      await attention.clear(lead.id);
+    }
+  });
+
   it("reads usage without opening a session and rejects unauthenticated callers", async () => {
     expect(
       await call(router.subagentUsage, { agentId: leadId }, context()),

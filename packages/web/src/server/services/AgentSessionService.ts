@@ -520,7 +520,7 @@ export class AgentSessionService {
           and c.owner_task_id is null
         group by s.id, s.key
       ),
-      ends as (
+      ends as materialized (
         select
           root.*,
           exists (
@@ -544,9 +544,9 @@ export class AgentSessionService {
           run_end.last_ended
         from root
         left join lateral (
-          select array_agg(answer) as ids
+          select array_agg(answer_id) as ids
           from (
-            select (submission.record::jsonb->>'answer')::bigint as answer
+            select submission.answer_id
             from durable_submission submission
             where submission.session_key = root.key
               and submission.conversation_id = root.conversation
@@ -593,7 +593,8 @@ export class AgentSessionService {
               case when ends.working then ends.ids[1] else ends.ids[2] end,
               0
             )
-            and (ends.working or task.id <= ends.ids[1])
+            and task.id <= case when ends.working
+              then ${Number.MAX_SAFE_INTEGER}::bigint else ends.ids[1] end
         )::text as run_started,
         case when ends.working then null else ends.last_ended end as run_ended
       from ends
