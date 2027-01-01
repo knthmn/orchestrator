@@ -15,6 +15,7 @@ import { ChartContainer, ChartTooltip } from "@/components/ui/chart";
 import { InfoHint } from "@/components/ui/info-hint";
 import type {
   MonitoringDto,
+  MonitoringPointDto,
   MonitoringSeriesDto,
 } from "@/definitions/monitoring.defn";
 
@@ -84,6 +85,20 @@ export function labelledBands(
   return new Set(chosen);
 }
 
+function readingTotal(points: MonitoringPointDto[], field: "value" | "amount") {
+  let sum: number | null = null;
+  let idle = false;
+  let missing = false;
+  for (const point of points) {
+    const reading = point[field];
+    if (point.amount === null && point.value === 0) idle = true;
+    else if (reading !== null) sum = (sum ?? 0) + reading;
+    else if (point.missingCount > 0 || point.unknownCoverageCount > 0)
+      missing = true;
+  }
+  return sum ?? (idle && !missing ? 0 : null);
+}
+
 export const MetricGraph = memo(function MetricGraph({
   data,
   valueId,
@@ -151,10 +166,10 @@ export const MetricGraph = memo(function MetricGraph({
   const points = data.series[0]?.points ?? [];
   const totals = points.map((_, index) => {
     if (data.overall) return data.overall[index]?.value ?? null;
-    const values = data.series.map((s) => s.points[index]?.value ?? null);
-    return values.some((v) => v !== null)
-      ? values.reduce<number>((sum, v) => sum + (v ?? 0), 0)
-      : null;
+    return readingTotal(
+      data.series.flatMap((s) => s.points[index] ?? []),
+      "value",
+    );
   });
   const rows = points.map((point, index) => ({
     at: point.at,
@@ -162,22 +177,13 @@ export const MetricGraph = memo(function MetricGraph({
       data.series.map((s, j) => [`s${j}`, s.points[index]?.value ?? null]),
     ),
   }));
-  const amount = (s: MonitoringSeriesDto) =>
-    s.points.reduce<number | null>(
-      (sum, p) => (p.amount === null ? sum : (sum ?? 0) + p.amount),
-      null,
-    );
-  const rangeTotal = counter
-    ? (data.overall ?? data.series.flatMap((s) => s.points)).reduce<
-        number | null
-      >((sum, p) => (p.amount === null ? sum : (sum ?? 0) + p.amount), null)
-    : null;
-  const latest =
-    agent && data.current !== undefined
+  const allPoints = data.overall ?? data.series.flatMap((s) => s.points);
+  const summary = counter
+    ? readingTotal(allPoints, "amount")
+    : agent && data.current !== undefined
       ? data.current
       : (totals.findLast((v) => v !== null) ?? null);
-  const totalText = formatMetric(rangeTotal ?? 0, metric, i18n.locale);
-  const latestText = format(latest);
+  const summaryText = format(summary);
   const cachedText =
     data.cachedShare == null
       ? null
@@ -187,14 +193,13 @@ export const MetricGraph = memo(function MetricGraph({
   const header =
     agent && data.machineOff
       ? t`Machine off`
-      : counter
-        ? cachedText === null
-          ? t`${totalText} total`
-          : t`${totalText} total, ${cachedText} cached`
-        : latest === null
-          ? t`No reading`
-          : t`${latestText} now`;
-  const allPoints = data.overall ?? data.series.flatMap((s) => s.points);
+      : summary === null
+        ? summaryText
+        : !counter
+          ? t`${summaryText} now`
+          : cachedText === null
+            ? t`${summaryText} total`
+            : t`${summaryText} total, ${cachedText} cached`;
   const reported = allPoints.reduce((sum, p) => sum + p.reportedCount, 0);
   const missing = allPoints.reduce((sum, p) => sum + p.missingCount, 0);
   const unknown = allPoints.reduce((sum, p) => sum + p.unknownCoverageCount, 0);
@@ -220,7 +225,7 @@ export const MetricGraph = memo(function MetricGraph({
           ? `${new Intl.NumberFormat(i18n.locale, { maximumFractionDigits: 1 }).format(value / 1024 ** 3)} GiB`
           : `${new Intl.NumberFormat(i18n.locale, { maximumFractionDigits: 0 }).format(value / 1024 ** 2)} MiB`
         : formatMetric(value, metric, i18n.locale, agent);
-  const hasData = totals.some((v) => v !== null);
+  const hasData = (counter && calls > 0) || totals.some((v) => v !== null);
   const labelled = labelledBands(data.bands, span);
   const bandLabel = (kind: "not_recorded" | "off") =>
     kind === "off" ? t`Off` : t`Not recorded`;
@@ -471,7 +476,7 @@ export const MetricGraph = memo(function MetricGraph({
           {data.series
             .map(
               (s) =>
-                `${label(s)}: ${format(counter ? amount(s) : (s.points.findLast((p) => p.value !== null)?.value ?? null))}`,
+                `${label(s)}: ${format(counter ? readingTotal(s.points, "amount") : (s.points.findLast((p) => p.value !== null)?.value ?? null))}`,
             )
             .join(", ")}
         </p>
