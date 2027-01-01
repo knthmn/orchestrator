@@ -15,6 +15,7 @@ import { orpc } from "@/lib/orpc";
 import { AgentConnections } from "./AgentConnections";
 import { GIB } from "./agentRows";
 import { type MachineMetric, MachineSpark } from "./MachineSpark";
+import { MachineState } from "./MachineState";
 
 export function AgentDetails({
   agent,
@@ -55,14 +56,8 @@ export function AgentDetails({
       <Section
         title={<Trans>Machine</Trans>}
         action={
-          <span className="text-sm text-muted-foreground">
-            {state === "on" ? (
-              <Trans>On</Trans>
-            ) : state === "starting" ? (
-              <Trans>Starting</Trans>
-            ) : (
-              <Trans>Off</Trans>
-            )}
+          <span className="text-sm text-muted-foreground" aria-live="polite">
+            <MachineState state={state} />
           </span>
         }
       >
@@ -93,6 +88,10 @@ export function AgentDetails({
                 of={total === undefined ? undefined : t`of ${totalGib} GiB`}
               />
             </div>
+          ) : state === "queued" ? (
+            <p className="text-sm text-muted-foreground">
+              <Trans>Waiting for a machine slot.</Trans>
+            </p>
           ) : state === "off" && agent.archivedAt === null ? (
             <p className="text-sm text-muted-foreground">
               <Trans>Starts at the next tool call.</Trans>

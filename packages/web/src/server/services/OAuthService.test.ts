@@ -1,5 +1,9 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { ok as executed } from "@earendil-works/pi-durable/env";
+import {
+  ok as executed,
+  err as runnerError,
+  FileError,
+} from "@earendil-works/pi-durable/env";
 import { eq, isNotNull } from "drizzle-orm";
 import pino from "pino";
 import {
@@ -30,6 +34,7 @@ import {
   type FakeOAuthProvider,
   startFakeOAuthProvider,
 } from "@/server/integrations/testFakeOAuthProvider";
+import { MachineWaitError } from "@/server/machines/MachineCapacity";
 import { runOAuthCommand } from "@/server/services/oauthCommands";
 import {
   seededAgent,
@@ -971,6 +976,13 @@ describe("OAuthService", () => {
         tokensExpire: true,
       })
     )._unsafeUnwrap();
+    const wait = new MachineWaitError(
+      "no machine slot. Coordinate by message.",
+    );
+    vi.spyOn(env, "createTempDir").mockResolvedValueOnce(
+      runnerError(new FileError("unknown", wait.message, undefined, wait)),
+    );
+    expect((await run())._unsafeUnwrapErr()).toBe(wait.message);
     const result = (await run())._unsafeUnwrap();
     (
       await cradle.integrations.grant(

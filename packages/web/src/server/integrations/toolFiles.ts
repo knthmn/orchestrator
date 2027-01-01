@@ -14,11 +14,13 @@ import type {
 import { isConnectionLost, RemoteError } from "@earendil-works/pi-env";
 
 import { ATTACHMENTS_GUEST_PATH } from "@/definitions/attachment.defn";
-import { AGENT_WORK_PATH } from "@/server/machines/Runner";
+import {
+  AGENT_WORK_PATH,
+  MACHINE_START_TIMEOUT_MS,
+} from "@/server/machines/Runner";
 
 export const TOOL_FILE_MAX_BYTES = 5 * 1024 * 1024;
 export const TOOL_FILE_READ_TIMEOUT_MS = 30_000;
-export const MACHINE_START_TIMEOUT_MS = 120_000;
 
 export type ToolFile = { name: string; type: string; bytes: Uint8Array };
 
@@ -61,11 +63,9 @@ class Refused extends Error {}
 export async function reachMachine(
   env: ExecutionEnv,
   timeoutMs = MACHINE_START_TIMEOUT_MS,
+  parent: Context = BACKGROUND_CONTEXT,
 ): Promise<string | undefined> {
-  const context = withAbortSignal(
-    AbortSignal.timeout(timeoutMs),
-    BACKGROUND_CONTEXT,
-  );
+  const context = withAbortSignal(AbortSignal.timeout(timeoutMs), parent);
   try {
     const reached = await awaitWithContext(
       env.canonicalPath("/", context),
@@ -74,8 +74,9 @@ export async function reachMachine(
     if (reached.ok) return undefined;
     throw reached.error;
   } catch (error) {
+    if (parent.abortSignal?.aborted) return "The file request was cancelled.";
     if (context.abortSignal?.aborted === true) {
-      return `Your machine did not start within ${String(timeoutMs / 1000)} seconds, so its files could not be read.`;
+      return `Your machine was not ready within ${String(timeoutMs / 1000)} seconds. Its files were not read. If all machine slots are busy, arrange a handoff by message and retry later.`;
     }
     return `Your machine could not be reached, so its files could not be read: ${error instanceof Error ? error.message : String(error)}`;
   }
@@ -85,16 +86,14 @@ export async function readToolFile(
   path: string,
   env: ExecutionEnv,
   timeoutMs = TOOL_FILE_READ_TIMEOUT_MS,
+  parent: Context = BACKGROUND_CONTEXT,
 ): Promise<ToolFile | string> {
   const guest = posix.normalize(path.trim());
   const prefix = FOLDERS.find((folder) => guest.startsWith(`${folder}/`));
   if (prefix === undefined) {
     return `${path} is not under ${AGENT_WORK_PATH} or ${ATTACHMENTS_GUEST_PATH}.`;
   }
-  const context = withAbortSignal(
-    AbortSignal.timeout(timeoutMs),
-    BACKGROUND_CONTEXT,
-  );
+  const context = withAbortSignal(AbortSignal.timeout(timeoutMs), parent);
   try {
     return await awaitWithContext(
       readConfined(path, guest, prefix, env, context),
@@ -102,6 +101,7 @@ export async function readToolFile(
     );
   } catch (error) {
     if (error instanceof Refused) return error.message;
+    if (parent.abortSignal?.aborted) return "The file request was cancelled.";
     if (context.abortSignal?.aborted === true) {
       return `${path} could not be read from your machine within ${String(timeoutMs / 1000)} seconds.`;
     }

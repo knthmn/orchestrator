@@ -16,6 +16,7 @@ import {
   vi,
 } from "vite-plus/test";
 
+import { MachineWaitError } from "@/server/machines/MachineCapacity";
 import { MachineConnection, machineEnv } from "@/server/machines/machineEnv";
 
 const context = BACKGROUND_CONTEXT;
@@ -28,7 +29,7 @@ function fakeMachine() {
     held: 0,
     maxHeld: 0,
     failure: undefined as Error | undefined,
-    ensureRunning() {
+    acquire() {
       machine.starts++;
       if (machine.failure !== undefined) {
         return Promise.reject(machine.failure);
@@ -110,7 +111,7 @@ describe("machineEnv", () => {
     expect([a, b]).toEqual([dir, other]);
     second.cwd = dir;
     expect(await run(second, "pwd")).toBe(dir);
-    expect(machine.starts).toBe(1);
+    expect(machine.maxHeld).toBe(2);
   });
 
   it("connects again after the machine stopped", async () => {
@@ -136,7 +137,7 @@ describe("machineEnv", () => {
       }),
     );
     const warn = vi.spyOn(logger, "warn");
-    const current = connection.get();
+    const current = await connection.get();
     try {
       machine.stop();
       let closed = false;
@@ -158,6 +159,15 @@ describe("machineEnv", () => {
       warn.mockRestore();
       await current.close();
     }
+  });
+
+  it("preserves capacity failures for command and file callers", async () => {
+    machine.failure = new MachineWaitError("no machine slot");
+    const env = machineEnv(machine, connection, "machine:a", dir);
+    const home = await env.createTempDir("test-", context);
+    const exec = await env.exec("true", undefined, context);
+    expect(!home.ok && home.error.cause).toBe(machine.failure);
+    expect(!exec.ok && exec.error.cause).toBe(machine.failure);
   });
 
   it("returns the reason when the machine cannot start", async () => {

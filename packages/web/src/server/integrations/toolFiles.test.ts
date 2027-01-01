@@ -8,6 +8,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { BACKGROUND_CONTEXT, withCancel } from "@earendil-works/chord/context";
 import { type ExecutionEnv, FileError } from "@earendil-works/pi-durable/env";
 import {
   Connection,
@@ -189,8 +190,14 @@ describe("readToolFile", () => {
     const silent = {
       canonicalPath: () => new Promise(() => undefined),
     } as unknown as ExecutionEnv;
+    const request = withCancel(BACKGROUND_CONTEXT);
+    const start = reachMachine(silent, 10_000, request.context);
+    const read = readToolFile("/work/a.png", silent, 10_000, request.context);
+    request.cancel();
+    expect(await start).toBe("The file request was cancelled.");
+    expect(await read).toBe("The file request was cancelled.");
     expect(await reachMachine(silent, 20)).toBe(
-      "Your machine did not start within 0.02 seconds, so its files could not be read.",
+      "Your machine was not ready within 0.02 seconds. Its files were not read. If all machine slots are busy, arrange a handoff by message and retry later.",
     );
   });
 });

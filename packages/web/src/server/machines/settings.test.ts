@@ -35,12 +35,26 @@ describe("readMachineSettings", () => {
       cpus: 2,
       diskSize: "16G",
       workDiskSize: "32G",
+      maxRunningMachines: 6,
+      maxConcurrentStarts: 1,
       idleStopMinutes: 5,
       allowSoftwareEmulation: false,
       mounts: [],
       services: {},
     });
   });
+
+  it.each(["maxRunningMachines", "maxConcurrentStarts"])(
+    "checks %s",
+    async (key) => {
+      expect((await read({ [key]: 2 }))._unsafeUnwrap()).toMatchObject({
+        [key]: 2,
+      });
+      for (const value of [0, -1, 2.5, "4"]) {
+        expect((await read({ [key]: value })).isErr()).toBe(true);
+      }
+    },
+  );
 
   it("reads services", async () => {
     const settings = await read({

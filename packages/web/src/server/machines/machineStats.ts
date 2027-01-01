@@ -1,5 +1,5 @@
 export type MachineStatus = {
-  state: "off" | "starting" | "on";
+  state: "off" | "queued" | "starting" | "on" | "saving";
   sampledAt?: number;
   memoryUsedBytes?: number;
   memoryTotalBytes?: number;

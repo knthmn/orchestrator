@@ -115,7 +115,7 @@ export type AgentDto = z.infer<typeof AgentDto>;
 
 export const AgentMachineDto = z.object({
   agentId: AgentId,
-  state: z.enum(["off", "starting", "on"]),
+  state: z.enum(["off", "queued", "starting", "on", "saving"]),
   memoryUsedBytes: z.number().optional(),
   memoryTotalBytes: z.number().optional(),
   cpuPercent: z.number().optional(),

@@ -556,6 +556,29 @@ export class AgentService {
     );
   }
 
+  async idleOwners(owners: string[]): Promise<Set<string>> {
+    const rows = await this.deps.database
+      .select({ id: agentTable.id, sessionId: agentTable.deskSessionId })
+      .from(agentTable)
+      .where(
+        inArray(
+          agentTable.id,
+          owners.filter((owner) => AgentId.safeParse(owner).success),
+        ),
+      );
+    const activity = await this.deps.agentSessions.activity(
+      rows.map((row) => row.sessionId),
+    );
+    const idle = new Set(
+      activity
+        .filter((session) => !session.working && !session.subagentsWorking)
+        .map((session) => session.sessionId),
+    );
+    return new Set(
+      rows.filter((row) => idle.has(row.sessionId)).map((row) => row.id),
+    );
+  }
+
   async resetMachine(
     id: string,
     options: { deleteWork: boolean },

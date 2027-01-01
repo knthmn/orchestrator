@@ -1,11 +1,19 @@
-import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
+import type { Context } from "@earendil-works/chord/context";
+import {
+  err,
+  ExecutionError,
+  type ExecutionEnv,
+  FileError,
+  type ShellExecOptions,
+  toError,
+} from "@earendil-works/pi-durable/env";
 import { Connection, RemoteExecutionEnv } from "@earendil-works/pi-env";
 import type { Logger } from "pino";
 
 import type { SshEndpoint } from "./driver.ts";
 import { MACHINE_DAEMON_PATH, type Machine } from "./Machine.ts";
 
-type MachineControl = Pick<Machine, "ensureRunning" | "hold" | "onStop">;
+type MachineControl = Pick<Machine, "acquire" | "hold" | "onStop">;
 
 export type DaemonCommand = (ssh: SshEndpoint) => readonly string[];
 
@@ -23,11 +31,12 @@ export class MachineConnection {
     });
   }
 
-  public get(): Connection {
-    this.#current ??= new Connection({
-      command: async () =>
-        this.daemonCommand(await this.machine.ensureRunning()),
-    });
+  public async get(
+    signal?: AbortSignal,
+    timeoutMs?: number,
+  ): Promise<Connection> {
+    const endpoint = await this.machine.acquire(signal, timeoutMs);
+    this.#current ??= new Connection({ command: this.daemonCommand(endpoint) });
     return this.#current;
   }
 
@@ -56,11 +65,12 @@ export function machineEnv(
   initialCwd: string,
 ): ExecutionEnv {
   let cwd = initialCwd;
-  const remote = () =>
-    new RemoteExecutionEnv({ connection: connection.get(), id, cwd });
+  let env: RemoteExecutionEnv | undefined;
 
   return new Proxy({} as ExecutionEnv, {
     get(_target, property) {
+      if (property === "cleanup")
+        return (context: Context) => env?.cleanup(context) ?? Promise.resolve();
       if (property === "id") return id;
       if (property === "cwd") return cwd;
       const value: unknown = Reflect.get(
@@ -71,7 +81,41 @@ export function machineEnv(
       return async (...args: unknown[]) => {
         const release = machine.hold();
         try {
-          const env = remote();
+          const context = args.at(-1) as Context;
+          try {
+            const options =
+              property === "exec"
+                ? (args[1] as ShellExecOptions | undefined)
+                : undefined;
+            const timeout = options?.timeout;
+            const started = Date.now();
+            const ready = await connection.get(
+              context.abortSignal,
+              timeout === undefined ? undefined : timeout * 1000,
+            );
+            if (timeout !== undefined) {
+              const remaining = timeout - (Date.now() - started) / 1000;
+              if (remaining <= 0)
+                return err(
+                  new ExecutionError(
+                    "timeout",
+                    "The deadline passed before the command could run.",
+                  ),
+                );
+              args[1] = { ...options, timeout: remaining };
+            }
+            context.abortSignal?.throwIfAborted();
+            if (env?.connection !== ready)
+              env = new RemoteExecutionEnv({ connection: ready, id, cwd });
+          } catch (error) {
+            const cause = toError(error);
+            const code = context.abortSignal?.aborted ? "aborted" : "unknown";
+            return err(
+              property === "exec"
+                ? new ExecutionError(code, cause.message, cause)
+                : new FileError(code, cause.message, undefined, cause),
+            );
+          }
           const method = Reflect.get(env, property) as (
             ...methodArgs: unknown[]
           ) => unknown;
@@ -84,6 +128,7 @@ export function machineEnv(
     set(_target, property, value) {
       if (property !== "cwd" || typeof value !== "string") return false;
       cwd = value;
+      if (env) env.cwd = cwd;
       return true;
     },
     has(_target, property) {

@@ -109,14 +109,13 @@ function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-export function stopOrphanedVms(
+export function orphanedVmPids(
   imagesDir: string,
   processes: ProcessInfo[] = listProcesses(),
-  kill: (pid: number) => void = (pid) => process.kill(pid, "SIGKILL"),
 ): number[] {
   const program = /^(?:\S*\/)?qemu-system-\S+(?:\s|$)/;
   const usesImages = new RegExp(`(?:^|[\\s=,])${escapeRegExp(imagesDir)}/`);
-  const stopped: number[] = [];
+  const matching: number[] = [];
   for (const { pid, command } of processes) {
     if (
       pid === process.pid ||
@@ -125,6 +124,18 @@ export function stopOrphanedVms(
     ) {
       continue;
     }
+    matching.push(pid);
+  }
+  return matching;
+}
+
+export function stopOrphanedVms(
+  imagesDir: string,
+  processes: ProcessInfo[] = listProcesses(),
+  kill: (pid: number) => void = (pid) => process.kill(pid, "SIGKILL"),
+): number[] {
+  const stopped: number[] = [];
+  for (const pid of orphanedVmPids(imagesDir, processes)) {
     try {
       kill(pid);
       stopped.push(pid);

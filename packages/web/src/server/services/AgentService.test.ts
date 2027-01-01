@@ -830,6 +830,9 @@ describe("AgentService", () => {
           await cradle.agents.resetMachine(agent.id, { deleteWork: false })
         )._unsafeUnwrapErr(),
       ).toEqual({ type: "AGENT_BUSY" });
+      expect(await cradle.agents.idleOwners([agent.id])).not.toContain(
+        agent.id,
+      );
       const resetsOf = () =>
         runner.resets.filter((reset) => reset.owner === agent.id);
       expect(resetsOf()).toEqual([]);
@@ -846,6 +849,7 @@ describe("AgentService", () => {
       (
         await cradle.agents.resetMachine(agent.id, { deleteWork: true })
       )._unsafeUnwrap();
+      expect(await cradle.agents.idleOwners([agent.id])).toContain(agent.id);
       expect(resetsOf()).toEqual([{ owner: agent.id, deleteWork: true }]);
 
       runner.busy.add(agent.id);

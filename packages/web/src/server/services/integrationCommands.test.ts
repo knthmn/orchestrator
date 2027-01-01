@@ -6,6 +6,7 @@ import {
   ok as executed,
   err as runnerError,
   ExecutionError,
+  FileError,
 } from "@earendil-works/pi-durable/env";
 import { asValue } from "awilix";
 import { and, eq } from "drizzle-orm";
@@ -19,6 +20,7 @@ import {
   integrationGrantTable,
   integrationTable,
 } from "@/server/database/integration.schema";
+import { MachineWaitError } from "@/server/machines/MachineCapacity";
 import type { PlaceholderRegistry } from "@/server/machines/placeholders";
 import { Redactor } from "@/server/secrets/Redactor";
 import {
@@ -367,6 +369,13 @@ describe("integration commands", () => {
           env,
           context,
         );
+      const wait = new MachineWaitError(
+        "no machine slot. Coordinate by message.",
+      );
+      vi.spyOn(env, "createTempDir").mockResolvedValueOnce(
+        runnerError(new FileError("unknown", wait.message, undefined, wait)),
+      );
+      expect((await run())._unsafeUnwrapErr()).toBe(wait.message);
       exec.mockResolvedValueOnce(
         runnerError(new ExecutionError("timeout", token)),
       );

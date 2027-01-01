@@ -1,5 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { rm } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
 
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { packagedDaemon } from "@earendil-works/pi-env";
@@ -10,6 +11,7 @@ import { createGondolinDriver, detectAccelerator } from "./gondolinDriver.ts";
 import { machineArch } from "./images.ts";
 import {
   claimDataDir,
+  orphanedVmPids,
   releaseDataDir,
   removeOrphanedFiles,
   stopOrphanedVms,
@@ -19,6 +21,7 @@ import {
   type MachineDeps,
   MachineUnavailableError,
 } from "./Machine.ts";
+import { MachineCapacity, type IdleOwners } from "./MachineCapacity.ts";
 import {
   type DaemonCommand,
   MachineConnection,
@@ -37,6 +40,7 @@ export type Leftovers = {
   claim: () => number | undefined;
   release: () => void;
   stopVms: () => number[];
+  remaining: () => number[];
   removeFiles: () => string[];
   onExit: (listener: () => void) => void;
 };
@@ -51,6 +55,7 @@ export type GondolinRunnerDeps = {
   leftovers?: Leftovers;
   settings?: MachineDeps["settings"];
   sampleIntervalMs?: number;
+  idleOwners?: IdleOwners;
 };
 
 const SAMPLE_INTERVAL_MS = 5_000;
@@ -69,13 +74,18 @@ export class GondolinRunner implements Runner {
   readonly #sharedMounts = new Map<string, SharedMount>();
   #driver: MachineDriver | undefined;
   readonly #stats = new Map<string, Stats>();
+  #reconciliation: Promise<void> | undefined;
   #claimed = false;
   #closing: Promise<void> | undefined;
   #sampler: ReturnType<typeof setInterval> | undefined;
   readonly #sampling = new Set<string>();
   readonly #resetting = new Set<string>();
 
-  constructor(private readonly deps: GondolinRunnerDeps) {}
+  readonly #capacity: MachineCapacity;
+
+  constructor(private readonly deps: GondolinRunnerDeps) {
+    this.#capacity = new MachineCapacity(deps.logger, deps.idleOwners);
+  }
 
   public env(owner: string, cwd: string): ExecutionEnv {
     const { machine, connection } = this.#machine(owner);
@@ -128,7 +138,11 @@ export class GondolinRunner implements Runner {
   }
 
   public status(owner: string): MachineStatus {
-    const state = this.#machines.get(owner)?.machine.state;
+    const machine = this.#machines.get(owner)?.machine;
+    if (!machine) return { state: "off" };
+    const state = machine.state;
+    if (state === "stopping") return { state: "saving" };
+    if (this.#capacity.queued(machine)) return { state: "queued" };
     if (state === "booting") return { state: "starting" };
     if (state !== "running") return { state: "off" };
     const stats = this.#stats.get(owner);
@@ -179,7 +193,12 @@ export class GondolinRunner implements Runner {
     return this.deps.sampleIntervalMs ?? SAMPLE_INTERVAL_MS;
   }
 
+  public stopAdmission(): void {
+    this.#capacity.close();
+  }
+
   public close(): Promise<void> {
+    this.stopAdmission();
     if (this.#sampler !== undefined) {
       clearInterval(this.#sampler);
       this.#sampler = undefined;
@@ -199,6 +218,7 @@ export class GondolinRunner implements Runner {
     const { logger, paths } = this.deps;
     const machine = new Machine({
       owner,
+      capacity: this.#capacity,
       driver: (this.#driver ??=
         this.deps.driver ?? createGondolinDriver(paths)),
       paths,
@@ -219,7 +239,7 @@ export class GondolinRunner implements Runner {
             "it is being reset. Try again in a moment.",
           );
         }
-        this.#claimDataDir();
+        return this.#claimDataDir();
       },
       ...(this.deps.settings === undefined
         ? {}
@@ -252,32 +272,49 @@ export class GondolinRunner implements Runner {
   }
 
   #claimDataDir() {
-    if (this.#claimed) return;
+    this.#reconciliation ??= this.#reconcile().catch((error: unknown) => {
+      this.#reconciliation = undefined;
+      throw error;
+    });
+    return this.#reconciliation;
+  }
+
+  async #reconcile() {
     const { paths } = this.deps;
     const leftovers = this.deps.leftovers ?? systemLeftovers(paths);
-    const holder = leftovers.claim();
-    if (holder !== undefined) {
-      throw new MachineUnavailableError(
-        `another server process (${String(holder)}) uses this DATA_DIR. If none runs, delete ${paths.lockFile}.`,
-      );
-    }
-    this.#claimed = true;
-    leftovers.onExit(() => {
-      try {
-        leftovers.stopVms();
-        leftovers.release();
-      } catch {
-        return;
-      }
-    });
-    try {
-      const stopped = leftovers.stopVms();
-      if (stopped.length > 0) {
-        this.deps.logger.warn(
-          { pids: stopped },
-          "Stopped VMs left by an earlier crash",
+    if (!this.#claimed) {
+      const holder = leftovers.claim();
+      if (holder !== undefined) {
+        throw new MachineUnavailableError(
+          `another server process (${String(holder)}) uses this DATA_DIR. If none runs, delete ${paths.lockFile}.`,
         );
       }
+      this.#claimed = true;
+      leftovers.onExit(() => {
+        try {
+          leftovers.stopVms();
+          leftovers.release();
+        } catch {
+          return;
+        }
+      });
+    }
+    const stopped = leftovers.stopVms();
+    const deadline = Date.now() + 5_000;
+    while (leftovers.remaining().length > 0) {
+      if (Date.now() >= deadline)
+        throw new MachineUnavailableError(
+          "a VM from the previous run has not exited. Try again later.",
+        );
+      await delay(100);
+    }
+    if (stopped.length > 0) {
+      this.deps.logger.warn(
+        { pids: stopped },
+        "Stopped VMs left by an earlier crash",
+      );
+    }
+    try {
       const removed = leftovers.removeFiles();
       if (removed.length > 0) {
         this.deps.logger.warn(
@@ -308,6 +345,7 @@ function systemLeftovers(paths: MachinePaths): Leftovers {
       releaseDataDir(paths.lockFile);
     },
     stopVms: () => stopOrphanedVms(paths.images),
+    remaining: () => orphanedVmPids(paths.images),
     removeFiles: () => removeOrphanedFiles(paths.root, paths.temp),
     onExit: (listener) => {
       process.once("exit", listener);

@@ -89,6 +89,8 @@ describe.skipIf(!enabled)("machines on real VMs", () => {
       cpus: 2,
       diskSize: "8G",
       workDiskSize: "1G",
+      maxRunningMachines: 6,
+      maxConcurrentStarts: 1,
       idleStopMinutes: 10,
       allowSoftwareEmulation: false,
       mounts: [

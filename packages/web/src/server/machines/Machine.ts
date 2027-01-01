@@ -10,6 +10,7 @@ import {
   truncateSync,
 } from "node:fs";
 import { dirname } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
 import type { HttpHooks } from "@earendil-works/gondolin";
 import type { Logger } from "pino";
@@ -30,6 +31,7 @@ import {
   readCurrentImage,
   readSpecialModes,
 } from "./images.ts";
+import type { MachineCapacity } from "./MachineCapacity.ts";
 import {
   type MachineSample,
   parseSample,
@@ -86,7 +88,8 @@ export type MachineDeps = {
   daemonFile: string;
   settings?: () => ReturnType<typeof readMachineSettings>;
   sharedMounts?: () => ReadonlyMap<string, SharedMount>;
-  beforeBoot?: () => void;
+  beforeBoot?: () => void | Promise<void>;
+  capacity?: MachineCapacity;
   httpHooks?: () => HttpHooks;
   closeTimeoutMs?: number;
   platform?: NodeJS.Platform;
@@ -108,6 +111,8 @@ type State =
 export class Machine {
   #state: State = { kind: "stopped" };
   #active = 0;
+  #readyAt = 0;
+  #lastUse = 0;
   #idleTimer: ReturnType<typeof setTimeout> | undefined;
   #trimTimer: ReturnType<typeof setTimeout> | undefined;
   #syncTimer: ReturnType<typeof setInterval> | undefined;
@@ -123,12 +128,48 @@ export class Machine {
     return this.#state.kind;
   }
 
+  public acquire(
+    signal?: AbortSignal,
+    timeoutMs?: number,
+  ): Promise<SshEndpoint> {
+    return (
+      this.deps.capacity?.acquire(this, signal, timeoutMs) ??
+      this.ensureRunning()
+    );
+  }
+
+  public get endpoint(): SshEndpoint | undefined {
+    this.#forgetExitedVm();
+    return this.#state.kind === "running" ? this.#state.running.ssh : undefined;
+  }
+
+  public get owner(): string {
+    return this.deps.owner;
+  }
+
+  public get closing(): boolean {
+    return this.#closing !== undefined;
+  }
+
+  public get idleSince(): number | undefined {
+    return this.#state.kind === "running" &&
+      !this.closing &&
+      this.#active === 0 &&
+      Date.now() - this.#readyAt >= 30_000
+      ? this.#lastUse
+      : undefined;
+  }
+
+  public reclaim(): void {
+    if (this.idleSince !== undefined) void this.#stop();
+  }
+
   public get busy(): boolean {
     this.#forgetExitedVm();
     return this.#active > 0 || this.#state.kind === "booting";
   }
 
-  public async ensureRunning(): Promise<SshEndpoint> {
+  public async ensureRunning(settings?: MachineSettings): Promise<SshEndpoint> {
     for (;;) {
       this.#forgetExitedVm();
       const state = this.#state;
@@ -149,12 +190,14 @@ export class Machine {
           if (this.#closing !== undefined) {
             throw new MachineUnavailableError("the server is shutting down");
           }
-          const promise = this.#boot();
+          const promise = this.#boot(settings);
           this.#state = { kind: "booting", promise };
           promise.then(
             (running) => {
               if (this.#state.kind === "booting") {
                 this.#state = { kind: "running", running };
+                this.#readyAt = Date.now();
+                this.#lastUse = this.#readyAt;
                 this.#startSync();
                 this.#scheduleIdleStop();
               }
@@ -226,6 +269,7 @@ export class Machine {
       if (released) return;
       released = true;
       this.#active--;
+      this.#lastUse = Date.now();
       this.#activityChanged?.();
       this.#scheduleIdleStop();
       this.#scheduleTrim();
@@ -234,6 +278,7 @@ export class Machine {
 
   public close(): Promise<void> {
     this.#closing ??= this.#close();
+    this.deps.capacity?.cancel(this);
     return this.#closing;
   }
 
@@ -415,8 +460,9 @@ export class Machine {
     this.#stopSync();
     this.#notifyStop();
     const started = Date.now();
-    const stopping = vm.checkpoint(ownerPaths.rootDisk).then(
-      () => {
+    const stopping = vm
+      .checkpoint(ownerPaths.rootDisk)
+      .then(() => {
         this.deps.logger[messages.saved.level](
           {
             owner,
@@ -425,24 +471,33 @@ export class Machine {
           },
           messages.saved.message,
         );
-      },
-      async (error: unknown) => {
+      })
+      .catch(async (error: unknown) => {
         this.deps.logger.error({ err: error, owner }, messages.failed);
         await vm.close().catch(() => undefined);
-      },
-    );
-    const promise = stopping.finally(() => {
-      if (this.#state.kind === "stopping" && this.#state.promise === promise) {
-        this.#state = { kind: "stopped" };
-      }
-    });
+      });
+    const promise = stopping
+      .then(() => this.#confirmExit(vm))
+      .then(() => {
+        if (
+          this.#state.kind === "stopping" &&
+          this.#state.promise === promise
+        ) {
+          this.#state = { kind: "stopped" };
+          this.deps.capacity?.release(this);
+        }
+      });
     this.#state = { kind: "stopping", promise };
     return promise;
   }
 
-  async #boot(): Promise<Running> {
+  async #confirmExit(vm: MachineVm) {
+    while (vm.isRunning()) await delay(250);
+  }
+
+  async #boot(settings?: MachineSettings): Promise<Running> {
     try {
-      return await this.#start();
+      return await this.#start(settings);
     } catch (error) {
       if (error instanceof MachineUnavailableError) throw error;
       this.deps.logger.error(
@@ -456,24 +511,18 @@ export class Machine {
     }
   }
 
-  async #start(): Promise<Running> {
+  async #start(snapshot?: MachineSettings): Promise<Running> {
     const { owner, ownerPaths } = this.deps;
-    const settings = (
-      this.deps.settings ??
-      (() => readMachineSettings(this.deps.paths.settingsFile))
-    )();
-    if (settings.isErr()) throw new MachineUnavailableError(settings.error);
+    const settings = snapshot ?? this.readSettings();
     const accelerator = this.deps.accelerator();
-    if (!accelerator.available && !settings.value.allowSoftwareEmulation) {
+    if (!accelerator.available && !settings.allowSoftwareEmulation) {
       throw new MachineUnavailableError(
         `${accelerator.reason}. Set allowSoftwareEmulation in machines.json to run it about ten times slower without hardware acceleration.`,
       );
     }
     this.#checkSocketPaths();
-    this.deps.beforeBoot?.();
-    const workDisk = this.#prepareWorkDisk(
-      sizeInBytes(settings.value.workDiskSize),
-    );
+    await this.deps.beforeBoot?.();
+    const workDisk = this.#prepareWorkDisk(sizeInBytes(settings.workDiskSize));
     const source = await this.#bootSource();
     const shared: ReadonlyMap<string, SharedMount> =
       this.deps.sharedMounts?.() ?? new Map();
@@ -482,13 +531,13 @@ export class Machine {
     }
     const started = Date.now();
     const vm = await this.deps.driver.boot(source, {
-      memory: settings.value.memory,
-      cpus: settings.value.cpus,
-      diskSize: settings.value.diskSize,
+      memory: settings.memory,
+      cpus: settings.cpus,
+      diskSize: settings.diskSize,
       accel: accelerator.available ? accelerator.accel : undefined,
       workDisk: { path: workDisk.path, binDir: ownerPaths.bin },
-      mounts: guestMounts(settings.value, owner, shared),
-      services: settings.value.services,
+      mounts: guestMounts(settings, owner, shared),
+      services: settings.services,
       ...(this.deps.httpHooks === undefined
         ? {}
         : { httpHooks: this.deps.httpHooks() }),
@@ -504,12 +553,21 @@ export class Machine {
       return {
         vm,
         ssh,
-        idleStopMs: settings.value.idleStopMinutes * 60_000,
+        idleStopMs: settings.idleStopMinutes * 60_000,
       };
     } catch (error) {
       await vm.close().catch(() => undefined);
+      await this.#confirmExit(vm);
       throw error;
     }
+  }
+
+  public readSettings() {
+    const settings =
+      this.deps.settings?.() ??
+      readMachineSettings(this.deps.paths.settingsFile);
+    if (settings.isErr()) throw new MachineUnavailableError(settings.error);
+    return settings.value;
   }
 
   #prepareWorkDisk(bytes: number): WorkDisk {

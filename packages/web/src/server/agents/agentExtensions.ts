@@ -247,7 +247,7 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
   const listAgents = defineTool({
     name: "list_agents",
     description:
-      "List the agents of the team with their address, name, scope slug and scope name, role, kind, tags, creator, model pool, whether they are archived, when they were created and when their last turn ended (now while they work, absent if they never ran). A name is unique only within its scope. Use the address to message or manage an agent.",
+      "List the agents of the team with their address, name, scope slug and scope name, role, kind, tags, creator, model pool, machine state, whether they are archived, when they were created and when their last turn ended (now while they work, absent if they never ran). A name is unique only within its scope. Use the address to message or manage an agent.",
     parameters: Type.Object({
       scope: Type.Optional(
         Type.String({
@@ -287,6 +287,7 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
           const lastTurn = lastTurns.get(agent.id);
           return {
             ...summary(agent, pools, scopeRows),
+            machine_state: deps.runner.status(agent.id).state,
             created_at: agent.createdAt.toISOString(),
             ...(agent.createdByAgentId === null
               ? {}
