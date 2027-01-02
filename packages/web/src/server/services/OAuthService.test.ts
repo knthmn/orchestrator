@@ -34,7 +34,7 @@ import {
   type FakeOAuthProvider,
   startFakeOAuthProvider,
 } from "@/server/integrations/testFakeOAuthProvider";
-import { MachineWaitError } from "@/server/machines/MachineCapacity";
+import { MachineWaitError } from "@/server/machines/machineErrors";
 import { runOAuthCommand } from "@/server/services/oauthCommands";
 import {
   seededAgent,

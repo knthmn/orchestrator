@@ -25,15 +25,16 @@ import {
 import type { Accelerator } from "@/server/machines/driver";
 import { machineArch } from "@/server/machines/images";
 import {
+  FLUSH_COMMAND,
   loadBalloonScript,
   Machine,
   MACHINE_DAEMON_PATH,
   type MachineDeps,
-  MachineUnavailableError,
   SYNC_COMMAND,
   TRIM_COMMAND,
   workDiskScript,
 } from "@/server/machines/Machine";
+import { MachineUnavailableError } from "@/server/machines/machineErrors";
 import { SAMPLE_COMMAND } from "@/server/machines/machineStats";
 import {
   type MachinePaths,
@@ -51,6 +52,7 @@ const DEFAULT_SETTINGS: MachineSettings = {
   workDiskSize: "32G",
   maxRunningMachines: 6,
   maxConcurrentStarts: 1,
+  minFreeMemoryToStart: "1G",
   idleStopMinutes: 1,
   allowSoftwareEmulation: false,
   mounts: [],
@@ -562,6 +564,107 @@ describe("Machine", () => {
     expect(machine.state).toBe("running");
   });
 
+  it("tells the agent why its VM ended, once", async () => {
+    await addImage("image-a");
+    const machine = createMachine();
+    await machine.ensureRunning();
+    const release = machine.hold();
+    const loss = machine.loss();
+    driver.vms[0]?.exit(true);
+    expect(await loss()).toContain("killed because memory ran out");
+    release();
+    await machine.ensureRunning();
+    machine.hold()();
+    expect(await machine.takeNotice()).toBeUndefined();
+
+    driver.vms[1]?.exit();
+    await machine.ensureRunning();
+    expect(await machine.takeNotice()).toBeUndefined();
+    machine.hold()();
+    expect(await machine.takeNotice()).toContain("stopped unexpectedly");
+    expect(await machine.takeNotice()).toBeUndefined();
+  });
+
+  it("keeps the last saved disk and tells the agent when a save fails", async () => {
+    await addImage("image-a");
+    const machine = createMachine();
+    await machine.ensureRunning();
+    await machine.stop();
+    await machine.ensureRunning();
+    const second = driver.vms[1];
+    if (second === undefined) throw new Error("No VM");
+    second.checkpoint = () => Promise.reject(new Error("disk full"));
+    await machine.stop();
+    await machine.ensureRunning();
+
+    expect(driver.boots[2]?.source.kind).toBe("checkpoint");
+    machine.hold()();
+    expect(await machine.takeNotice()).toBeDefined();
+  });
+
+  it("kills an unresponsive VM after the flush limit and saves its disk", async () => {
+    vi.useFakeTimers();
+    await addImage("image-a");
+    const machine = createMachine();
+    await machine.ensureRunning();
+    const vm = driver.vms[0];
+    if (vm === undefined) throw new Error("No VM");
+    vm.hangCommand = FLUSH_COMMAND.join(" ");
+    const stopped = machine.stop();
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(vm.kills).toEqual([]);
+    await vi.advanceTimersByTimeAsync(2_000);
+    await stopped;
+    expect(vm.kills).toEqual(["SIGTERM"]);
+    expect(vm.checkpoints).toBe(1);
+  });
+
+  it("boots no new VM and saves no disk until the old VM has exited", async () => {
+    vi.useFakeTimers();
+    await addImage("image-a");
+    const machine = createMachine();
+    await machine.ensureRunning();
+    const vm = driver.vms[0];
+    if (vm === undefined) throw new Error("No VM");
+    vm.ignoresKill = true;
+    const stopped = machine.stop();
+    await vi.advanceTimersByTimeAsync(14_000);
+    await stopped;
+    expect(vm.kills).toEqual(["SIGTERM", "SIGKILL"]);
+    expect(machine.state).toBe("stuck");
+    await expect(machine.ensureRunning()).rejects.toThrow("has not exited");
+    expect(vm.checkpoints).toBe(0);
+    expect(driver.boots).toHaveLength(1);
+
+    vm.running = false;
+    await machine.ensureRunning();
+    expect(vm.checkpoints).toBe(1);
+    expect(driver.boots[1]?.source.kind).toBe("checkpoint");
+  });
+
+  it("names why a reset failed, and a second one succeeds", async () => {
+    vi.useFakeTimers();
+    await addImage("image-a");
+    const machine = createMachine();
+    await machine.ensureRunning();
+    const vm = driver.vms[0];
+    if (vm === undefined) throw new Error("No VM");
+    vm.hangCommand = FLUSH_COMMAND.join(" ");
+    vm.ignoresKill = true;
+    const removeDisks = vi.fn(() => Promise.resolve());
+    const reset = machine.reset(removeDisks);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(await reset).toEqual({ failed: "STILL_RUNNING" });
+    expect(removeDisks).not.toHaveBeenCalled();
+
+    vm.ignoresKill = false;
+    const second = machine.reset(removeDisks);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(await second).toBe("reset");
+    expect(removeDisks).toHaveBeenCalledOnce();
+    expect(vm.checkpoints).toBe(0);
+  });
+
   it("drops the guest's page cache 40 seconds after the last call ends", async () => {
     vi.useFakeTimers();
     await addImage("image-a");
@@ -818,10 +921,10 @@ describe("Machine", () => {
     if (vm === undefined) throw new Error("no VM");
     let finishSave: () => void = () => undefined;
     const save = vm.checkpoint.bind(vm);
-    vm.checkpoint = (path) =>
+    vm.checkpoint = (path, signal) =>
       new Promise<void>((resolve) => {
         finishSave = () => {
-          void save(path).then(resolve);
+          void save(path, signal).then(resolve);
         };
       });
     await vi.advanceTimersByTimeAsync(60_000);

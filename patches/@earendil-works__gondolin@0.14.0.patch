@@ -20,6 +20,32 @@ index 1ad74a445c941203d773f2213577e8e52468ceb4..38dc80695ac3fed311848138bf260473
              continue;
          }
          if (backend.options.debug) {
+diff --git a/dist/src/qemu/img.js b/dist/src/qemu/img.js
+index 1bc06e96c41f60ca86e1b35ac03fecdce98de392..be6d67241824bdd81f8fada4243b35b5320bce71 100644
+--- a/dist/src/qemu/img.js
++++ b/dist/src/qemu/img.js
+@@ -1,4 +1,5 @@
+-import { execFileSync } from "node:child_process";
++import { execFile, execFileSync } from "node:child_process";
++import { promisify } from "node:util";
+ import fs from "node:fs";
+ import os from "node:os";
+ import path from "node:path";
+@@ -176,4 +177,13 @@ export function rebaseQcow2InPlace(imagePath, backingPath, backingFormat, mode =
+     args.push("-F", backingFormat, "-b", backingPath, imagePath);
+     execFileSync("qemu-img", args, { stdio: "ignore" });
+ }
++const execFileAsync = promisify(execFile);
++export async function resolveQcow2BackingPathAsync(imagePath, signal) {
++    const { stdout } = await execFileAsync("qemu-img", ["info", "--output=json", imagePath], { encoding: "utf8", killSignal: "SIGKILL", signal });
++    const backing = extractBackingFilename(JSON.parse(stdout));
++    return backing ? path.resolve(path.dirname(imagePath), backing) : null;
++}
++export async function rebaseQcow2InPlaceAsync(imagePath, backingPath, backingFormat, signal) {
++    await execFileAsync("qemu-img", ["rebase", "-F", backingFormat, "-b", backingPath, imagePath], { killSignal: "SIGKILL", signal });
++}
+ //# sourceMappingURL=img.js.map
+\ No newline at end of file
 diff --git a/dist/src/qemu/net.js b/dist/src/qemu/net.js
 index 7bf9e9549778bcb74da9e00a47b063d7fd5915cd..de38a40c97c8cd0a440eea6629c22cc0014e9727 100644
 --- a/dist/src/qemu/net.js
@@ -61,11 +87,66 @@ index 7bf9e9549778bcb74da9e00a47b063d7fd5915cd..de38a40c97c8cd0a440eea6629c22cc0
          });
      }
      async ensureLeafCertificateAsync(servername, ca) {
+diff --git a/dist/src/sandbox/child-process.js b/dist/src/sandbox/child-process.js
+index ab229826e7ef91b8d4fb326bf98747aa4dd5d77a..f967ed354fe6a4d0c9fd79745a2f6f4ba1a65897 100644
+--- a/dist/src/sandbox/child-process.js
++++ b/dist/src/sandbox/child-process.js
+@@ -118,8 +118,6 @@ export async function terminateChild(child, options = {}) {
+     bestEffort(() => child.stdout?.destroy?.());
+     bestEffort(() => child.stderr?.destroy?.());
+     bestEffort(() => child.unref());
+-    // Also SIGKILL any other tracked children (best-effort)
+-    killActiveChildren();
+     // Remove our listeners to avoid leaks if the child exits later.
+     if (exitHandler)
+         child.off("exit", exitHandler);
 diff --git a/dist/src/sandbox/controller.js b/dist/src/sandbox/controller.js
-index ef338eba792077892e221d2925acd2aa45162bd0..9fa5c1a972006df0b37352112fc2798d88a5ce3b 100644
+index ef338eba792077892e221d2925acd2aa45162bd0..00c1e6f6f202106d4f430e5f26c6191f57c122e8 100644
 --- a/dist/src/sandbox/controller.js
 +++ b/dist/src/sandbox/controller.js
-@@ -476,6 +476,7 @@ function buildQemuArgs(config) {
+@@ -120,6 +120,8 @@ function defaultQmpSocketPath(config) {
+ }
+ export class SandboxController extends EventEmitter {
+     child = null;
++    /** Kept until the process exits, also after `close()` gave up on it */
++    hostPid = null;
+     state = "stopped";
+     restartTimer = null;
+     idleTimer = null;
+@@ -154,7 +156,7 @@ export class SandboxController extends EventEmitter {
+         return this.state;
+     }
+     getHostPid() {
+-        return this.child?.pid ?? null;
++        return this.hostPid;
+     }
+     async start() {
+         if (this.child)
+@@ -177,12 +179,15 @@ export class SandboxController extends EventEmitter {
+         this.child = child_process.spawn(this.config.qemuPath, args, {
+             stdio: ["ignore", "pipe", "pipe"],
+         });
++        this.hostPid = this.child.pid ?? null;
+         trackChild(this.child);
+         forwardChildLogs(this, this.child);
+         this.child.on("spawn", () => {
+             this.setState("running");
+         });
+         this.child.on("error", (err) => {
++            if (this.child?.pid === undefined)
++                this.hostPid = null;
+             this.cancelIdlePause();
+             this.qmpGeneration += 1;
+             this.cleanupQmpSocket();
+@@ -193,6 +198,7 @@ export class SandboxController extends EventEmitter {
+             this.emit("exit", { code: null, signal: null, error: err });
+         });
+         this.child.on("exit", (code, signal) => {
++            this.hostPid = null;
+             this.cancelIdlePause();
+             this.qmpGeneration += 1;
+             this.cleanupQmpSocket();
+@@ -476,6 +482,7 @@ function buildQemuArgs(config) {
      const netDev = useMmio ? "virtio-net-device" : "virtio-net-pci";
      args.push("-object", "rng-random,filename=/dev/urandom,id=rng0");
      args.push("-device", `${rngDev},rng=rng0`);
@@ -73,3 +154,141 @@ index ef338eba792077892e221d2925acd2aa45162bd0..9fa5c1a972006df0b37352112fc2798d
      args.push("-chardev", `socket,id=virtiocon0,path=${config.virtioSocketPath},server=off`);
      args.push("-chardev", `socket,id=virtiofs0,path=${config.virtioFsSocketPath},server=off`);
      args.push("-chardev", `socket,id=virtiossh0,path=${config.virtioSshSocketPath},server=off`);
+diff --git a/dist/src/vm/core.d.ts b/dist/src/vm/core.d.ts
+index ac2be4738e9613ccb24457c3a3fa873d2d3e2019..66e03770712af2464ae4e365bf06f729b3750fce 100644
+--- a/dist/src/vm/core.d.ts
++++ b/dist/src/vm/core.d.ts
+@@ -128,6 +128,11 @@ export declare class VM {
+      * Return the host PID of the active VM runner process, or null when no runner is active.
+      */
+     getHostPid(): number | null;
++    /** Call `listener` when the VM runner process exits. */
++    onExit(listener: (exit: {
++        code: number | null;
++        signal: NodeJS.Signals | null;
++    }) => void): void;
+     /**
+      * Execute a command in the sandbox.
+      *
+@@ -252,7 +257,9 @@ export declare class VM {
+      * The checkpoint metadata is stored as a JSON trailer appended to the qcow2
+      * file so the checkpoint is a single file.
+      */
+-    checkpoint(checkpointPath: string): Promise<VmCheckpoint>;
++    checkpoint(checkpointPath: string, options?: {
++        signal?: AbortSignal;
++    }): Promise<VmCheckpoint>;
+     private checkpointInternal;
+     private sendJson;
+ }
+diff --git a/dist/src/vm/core.js b/dist/src/vm/core.js
+index 695466253922ef916486a4c7acdaf665f525efed..e9e807eddea01558568361a21ff954989a2757e1 100644
+--- a/dist/src/vm/core.js
++++ b/dist/src/vm/core.js
+@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
+ import { execFileSync } from "node:child_process";
+ import { setTimeout as delay } from "node:timers/promises";
+ import { AsyncSingleflight } from "../utils/async.js";
+-import { createTempQcow2Overlay, ensureDiskImageMinimumSize, ensureQemuImgAvailable, inferDiskFormatFromPath, moveFile, parseDiskSizeToBytes, rebaseQcow2InPlace, resolveQcow2BackingPath, } from "../qemu/img.js";
++import { createTempQcow2Overlay, ensureDiskImageMinimumSize, ensureQemuImgAvailable, inferDiskFormatFromPath, moveFile, parseDiskSizeToBytes, rebaseQcow2InPlaceAsync, resolveQcow2BackingPathAsync, } from "../qemu/img.js";
+ import { VmCheckpoint, registerVmCreate, } from "../checkpoint.js";
+ import { loadAssetManifest } from "../assets.js";
+ import { isRootfsMode } from "../build/config.js";
+@@ -381,6 +381,10 @@ export class VM {
+     getHostPid() {
+         return this.server?.getHostPid() ?? null;
+     }
++    /** Call `listener` when the VM runner process exits. */
++    onExit(listener) {
++        this.server?.on("exit", listener);
++    }
+     /**
+      * Execute a command in the sandbox.
+      *
+@@ -659,7 +663,10 @@ fi
+             throw new Error(`ssh port-forward is not available: ${detail}`);
+         }
+         // Create local forwarder
++        const forwardSockets = new Set();
+         const forwardServer = net.createServer((socket) => {
++            forwardSockets.add(socket);
++            socket.once("close", () => forwardSockets.delete(socket));
+             socket.setNoDelay(true);
+             // Ensure we always have an error handler; otherwise socket.destroy(err)
+             // can turn into an uncaught exception.
+@@ -709,7 +716,10 @@ fi
+                 `-o ForwardAgent=no -o ClearAllForwardings=yes -o IdentitiesOnly=yes ` +
+                 `-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null ${user}@${host}`,
+             close: async () => {
+-                await new Promise((resolve) => forwardServer.close(() => resolve()));
++                const closed = new Promise((resolve) => forwardServer.close(() => resolve()));
++                for (const socket of forwardSockets)
++                    socket.destroy();
++                await closed;
+                 try {
+                     fs.rmSync(tmpDir, { recursive: true, force: true });
+                 }
+@@ -1522,10 +1532,21 @@ fi
+      * The checkpoint metadata is stored as a JSON trailer appended to the qcow2
+      * file so the checkpoint is a single file.
+      */
+-    async checkpoint(checkpointPath) {
+-        return await this.checkpointInternal(checkpointPath, {
+-            keepSessionIpc: false,
+-        });
++    async checkpoint(checkpointPath, options = {}) {
++        const rootDisk = this.rootDisk;
++        try {
++            return await this.checkpointInternal(checkpointPath, {
++                keepSessionIpc: false,
++                signal: options.signal,
++            });
++        }
++        catch (err) {
++            if (rootDisk && !rootDisk.deleteOnClose && this.rootDisk === rootDisk && rootDisk.format === "qcow2" && !rootDisk.snapshot) {
++                rootDisk.deleteOnClose = true;
++                this.cleanupRootDiskSync();
++            }
++            throw err;
++        }
+     }
+     async checkpointInternal(checkpointPath, options) {
+         if (!checkpointPath) {
+@@ -1565,22 +1586,21 @@ fi
+         else {
+             await this.close();
+         }
++        options.signal?.throwIfAborted();
+         const resolvedCheckpointPath = path.resolve(checkpointPath);
+         const rootfsPath = path.resolve(this.resolvedSandboxOptions.rootfsPath);
+-        const backingPath = resolveQcow2BackingPath(rootDisk.path);
++        const backingPath = await resolveQcow2BackingPathAsync(rootDisk.path, options.signal);
+         if (backingPath && backingPath !== rootfsPath) {
+             // Collapse resume-generated checkpoint ancestry before we publish this
+             // overlay as the new checkpoint file.
+-            ensureQemuImgAvailable();
+-            rebaseQcow2InPlace(rootDisk.path, rootfsPath, inferDiskFormatFromPath(rootfsPath), "safe");
+-            const rebasedBackingPath = resolveQcow2BackingPath(rootDisk.path);
++            await rebaseQcow2InPlaceAsync(rootDisk.path, rootfsPath, inferDiskFormatFromPath(rootfsPath), options.signal);
++            const rebasedBackingPath = await resolveQcow2BackingPathAsync(rootDisk.path, options.signal);
+             if (rebasedBackingPath === resolvedCheckpointPath) {
+                 throw new Error(`cannot checkpoint: rebased overlay still points to destination checkpoint path (${resolvedCheckpointPath})`);
+             }
+         }
++        options.signal?.throwIfAborted();
+         fs.mkdirSync(path.dirname(resolvedCheckpointPath), { recursive: true });
+-        fs.rmSync(resolvedCheckpointPath, { force: true });
+-        moveFile(rootDisk.path, resolvedCheckpointPath);
+         const checkpointName = path.basename(resolvedCheckpointPath, path.extname(resolvedCheckpointPath));
+         const guestAssets = {
+             kernelPath: this.resolvedSandboxOptions.kernelPath,
+@@ -1613,7 +1633,8 @@ fi
+             createdWithVmm,
+             compatibleVmm,
+         };
+-        VmCheckpoint.writeTrailer(resolvedCheckpointPath, data);
++        VmCheckpoint.writeTrailer(rootDisk.path, data);
++        moveFile(rootDisk.path, resolvedCheckpointPath);
+         // Mark this VM as consumed.
+         this.rootDisk = null;
+         this.checkpointed = true;

@@ -6,6 +6,8 @@ import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { packagedDaemon } from "@earendil-works/pi-env";
 import type { Logger } from "pino";
 
+import { readFreeMemory } from "../metrics/memory.ts";
+import { within } from "../within.ts";
 import type { Accelerator, MachineDriver } from "./driver.ts";
 import { createGondolinDriver, detectAccelerator } from "./gondolinDriver.ts";
 import { machineArch } from "./images.ts";
@@ -16,17 +18,18 @@ import {
   removeOrphanedFiles,
   stopOrphanedVms,
 } from "./leftovers.ts";
+import { Machine, type MachineDeps } from "./Machine.ts";
 import {
-  Machine,
-  type MachineDeps,
-  MachineUnavailableError,
-} from "./Machine.ts";
-import { MachineCapacity, type IdleOwners } from "./MachineCapacity.ts";
+  type FreeMemory,
+  type IdleOwners,
+  MachineCapacity,
+} from "./MachineCapacity.ts";
 import {
   type DaemonCommand,
   MachineConnection,
   machineEnv,
 } from "./machineEnv.ts";
+import { MachineUnavailableError } from "./machineErrors.ts";
 import {
   cpuPercent,
   type MachineSample,
@@ -56,9 +59,11 @@ export type GondolinRunnerDeps = {
   settings?: MachineDeps["settings"];
   sampleIntervalMs?: number;
   idleOwners?: IdleOwners;
+  freeMemory?: FreeMemory;
 };
 
 const SAMPLE_INTERVAL_MS = 5_000;
+const CONNECTION_CLOSE_MS = 5_000;
 
 type OwnedMachine = { machine: Machine; connection: MachineConnection };
 
@@ -79,12 +84,15 @@ export class GondolinRunner implements Runner {
   #closing: Promise<void> | undefined;
   #sampler: ReturnType<typeof setInterval> | undefined;
   readonly #sampling = new Set<string>();
-  readonly #resetting = new Set<string>();
 
   readonly #capacity: MachineCapacity;
 
   constructor(private readonly deps: GondolinRunnerDeps) {
-    this.#capacity = new MachineCapacity(deps.logger, deps.idleOwners);
+    this.#capacity = new MachineCapacity(
+      deps.logger,
+      deps.freeMemory ?? readFreeMemory,
+      deps.idleOwners,
+    );
   }
 
   public env(owner: string, cwd: string): ExecutionEnv {
@@ -99,10 +107,8 @@ export class GondolinRunner implements Runner {
   public async stop(owner: string): Promise<void> {
     const owned = this.#machines.get(owner);
     if (owned === undefined) return;
-    await owned.machine.close();
-    await owned.connection.close();
-    if (this.#machines.get(owner) === owned) this.#machines.delete(owner);
-    this.#stats.delete(owner);
+    await owned.machine.stop();
+    await within(CONNECTION_CLOSE_MS, owned.connection.close());
   }
 
   public async reset(
@@ -110,38 +116,40 @@ export class GondolinRunner implements Runner {
     options: { deleteWork: boolean },
   ): Promise<ResetResult> {
     const files = ownerPaths(this.deps.paths, owner);
-    if (this.#resetting.has(owner)) return "busy";
-    if (this.#machines.get(owner)?.machine.busy === true) return "busy";
-    this.#resetting.add(owner);
-    try {
-      const owned = this.#machines.get(owner);
-      this.#machines.delete(owner);
-      this.#stats.delete(owner);
-      if (owned !== undefined) {
-        await owned.machine.close();
-        await owned.connection.close();
-      }
+    const result = await this.#machine(owner).machine.reset(async () => {
       await rm(files.rootDisk, { force: true });
       await rm(files.orphanedRootDisk, { force: true });
       if (options.deleteWork) {
         await rm(files.workDisk, { force: true });
         await rm(files.newWorkDisk, { force: true });
       }
+    });
+    if (typeof result === "object") {
+      this.deps.logger.error(
+        { owner, reason: result.failed },
+        "Could not reset a machine",
+      );
+    } else if (result === "reset") {
       this.deps.logger.info(
         { owner, deleteWork: options.deleteWork },
         "Reset a machine",
       );
-      return "reset";
-    } finally {
-      this.#resetting.delete(owner);
     }
+    return result;
+  }
+
+  public takeNotice(owner: string): Promise<string | undefined> {
+    return (
+      this.#machines.get(owner)?.machine.takeNotice() ??
+      Promise.resolve(undefined)
+    );
   }
 
   public status(owner: string): MachineStatus {
     const machine = this.#machines.get(owner)?.machine;
     if (!machine) return { state: "off" };
     const state = machine.state;
-    if (state === "stopping") return { state: "saving" };
+    if (state === "stopping" || state === "stuck") return { state: "saving" };
     if (this.#capacity.queued(machine)) return { state: "queued" };
     if (state === "booting") return { state: "starting" };
     if (state !== "running") return { state: "off" };
@@ -206,7 +214,7 @@ export class GondolinRunner implements Runner {
     this.#closing ??= Promise.all(
       [...this.#machines.values()].map(async ({ machine, connection }) => {
         await machine.close();
-        await connection.close();
+        await within(CONNECTION_CLOSE_MS, connection.close());
       }),
     ).then(() => undefined);
     return this.#closing;
@@ -233,14 +241,7 @@ export class GondolinRunner implements Runner {
         }),
       sharedMounts: () => this.#sharedMounts,
       httpHooks: () => this.placeholders.hooks(machineEnvId(owner), logger),
-      beforeBoot: () => {
-        if (this.#resetting.has(owner)) {
-          throw new MachineUnavailableError(
-            "it is being reset. Try again in a moment.",
-          );
-        }
-        return this.#claimDataDir();
-      },
+      beforeBoot: () => this.#claimDataDir(),
       ...(this.deps.settings === undefined
         ? {}
         : { settings: this.deps.settings }),

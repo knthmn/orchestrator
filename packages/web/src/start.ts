@@ -25,7 +25,7 @@ import { PostgresCredentialStore } from "@/server/models/PostgresCredentialStore
 import { EmailAdapter } from "@/server/services/EmailAdapter";
 import { serviceRegistrations } from "@/server/services/registrations";
 import { SecretKeyError } from "@/server/services/SecretService";
-import { onShutdown } from "@/server/shutdown";
+import { finishShutdown, onShutdown } from "@/server/shutdown";
 
 function getContainerFromEnv() {
   const container = createContainer<Cradle>({
@@ -124,24 +124,21 @@ const containerInjectionMiddleware = createMiddleware().server(
       container.cradle.modelQuota.start();
       container.cradle.metricsSampler.start();
       onShutdown(container.cradle.logger, async () => {
-        container.cradle.runner.stopAdmission();
-        container.cradle.attachments.stop();
-        await container.cradle.modelQuota.stop();
-        await container.cradle.metricsSampler.stop();
-        await container.cradle.triggerScheduler.stop();
-        try {
-          await container.cradle.agentSessions.close();
-        } finally {
-          try {
-            await container.cradle.skills.flush();
-          } finally {
-            try {
-              await container.cradle.metrics.stop();
-            } finally {
-              await container.cradle.runner.close();
-            }
-          }
-        }
+        const { cradle } = container;
+        cradle.runner.stopAdmission();
+        cradle.attachments.stop();
+        const sessions = cradle.agentSessions.close();
+        const machines = cradle.runner.close();
+        await finishShutdown(cradle.logger, [
+          cradle.modelQuota.stop(),
+          Promise.allSettled([cradle.metricsSampler.stop(), sessions]).then(
+            () => cradle.metrics.stop(),
+          ),
+          cradle.triggerScheduler.stop(),
+          Promise.allSettled([machines]).then(() => cradle.skills.flush()),
+          sessions,
+          machines,
+        ]);
       });
     }
     secretsChecked ??= Promise.all([

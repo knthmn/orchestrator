@@ -31,6 +31,7 @@ import {
   violatedConstraint,
 } from "@/server/database/database";
 import { scopeTable } from "@/server/database/scope.schema";
+import type { ResetFailure } from "@/server/machines/Runner";
 import type { ScopeRow } from "@/server/services/ScopeService";
 
 import {
@@ -63,6 +64,7 @@ export type AgentError =
   | { type: "POOL_NOT_FOUND" }
   | { type: "SCOPE_NOT_FOUND" }
   | { type: "AGENT_BUSY" }
+  | { type: "MACHINE_NOT_RESET"; data: { reason: ResetFailure } }
   | { type: "AGENT_ARCHIVED" }
   | { type: "NOT_ADMINISTRATOR" };
 
@@ -612,7 +614,10 @@ export class AgentService {
       return err({ type: "AGENT_BUSY" });
     }
     const reset = await this.deps.runner.reset(id, options);
-    return reset === "busy" ? err({ type: "AGENT_BUSY" }) : ok(agent.value);
+    if (reset === "busy") return err({ type: "AGENT_BUSY" });
+    return reset === "reset"
+      ? ok(agent.value)
+      : err({ type: "MACHINE_NOT_RESET", data: { reason: reset.failed } });
   }
 
   async setManagesScope(

@@ -13,7 +13,7 @@ import {
   INTEGRATIONS_BIN_PATH,
 } from "@/server/integrations/clis";
 import { mintGithubCommandToken } from "@/server/integrations/githubApp";
-import { MachineWaitError } from "@/server/machines/MachineCapacity";
+import { machineFailure } from "@/server/machines/machineErrors";
 import type { PlaceholderGrant } from "@/server/machines/placeholders";
 import type { IntegrationRow } from "@/server/services/IntegrationService";
 import { callTool } from "@/server/triggers/handlerSandbox";
@@ -267,9 +267,7 @@ export async function runIntegrationCommand(
     const home = await env.createTempDir("connection-", context);
     if (!home.ok)
       return denied(
-        home.error.cause instanceof MachineWaitError
-          ? home.error.message
-          : "Could not isolate client configuration.",
+        machineFailure(home.error) ?? "Could not isolate client configuration.",
       );
     try {
       const unchanged = async () => {
@@ -376,8 +374,8 @@ export async function runIntegrationCommand(
         audit(
           result.ok && result.value.exitCode === 0 ? "succeeded" : "failed",
         );
-        if (!result.ok && result.error.cause instanceof MachineWaitError)
-          return err(result.error.message);
+        const reason = result.ok ? undefined : machineFailure(result.error);
+        if (reason !== undefined) return err(reason);
         if (!result.ok && kind !== "notion" && result.error.code === "timeout")
           return err(
             `The ${service} command timed out. A write may have reached ${service}. Check the remote state before retrying.`,

@@ -8,6 +8,7 @@ import type { MachineStatus } from "./machineStats.ts";
 import { PlaceholderRegistry } from "./placeholders.ts";
 import {
   AGENT_WORK_PATH,
+  type ResetFailure,
   type ResetResult,
   type Runner,
   type SharedMount,
@@ -47,12 +48,15 @@ export class TestLocalRunner implements Runner {
 
   readonly resets: { owner: string; deleteWork: boolean }[] = [];
   readonly busy = new Set<string>();
+  resetFailure: ResetFailure | undefined;
 
   public reset(
     owner: string,
     options: { deleteWork: boolean },
   ): Promise<ResetResult> {
     if (this.busy.has(owner)) return Promise.resolve("busy");
+    if (this.resetFailure !== undefined)
+      return Promise.resolve({ failed: this.resetFailure });
     this.resets.push({ owner, deleteWork: options.deleteWork });
     if (options.deleteWork) {
       rmSync(this.workFolder(owner), { recursive: true, force: true });
@@ -64,6 +68,14 @@ export class TestLocalRunner implements Runner {
 
   public status(owner: string): MachineStatus {
     return this.statuses.get(owner) ?? { state: "off" };
+  }
+
+  readonly notices = new Map<string, string>();
+
+  public takeNotice(owner: string): Promise<string | undefined> {
+    const notice = this.notices.get(owner);
+    this.notices.delete(owner);
+    return Promise.resolve(notice);
   }
 
   public stopAdmission(): void {}

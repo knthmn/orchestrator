@@ -48,10 +48,11 @@ export function ResetMachineDialog({
       },
     }),
   );
-  const busy =
-    reset.isError &&
-    isDefinedError(reset.error) &&
-    reset.error.code === "AGENT_BUSY";
+  const error =
+    reset.isError && isDefinedError(reset.error) ? reset.error : undefined;
+  const busy = error?.code === "AGENT_BUSY";
+  const failure =
+    error?.code === "MACHINE_NOT_RESET" ? error.data.reason : undefined;
 
   return (
     <AlertDialog
@@ -100,6 +101,21 @@ export function ResetMachineDialog({
               <Trans>
                 The agent or one of its subagents is working, or its machine is
                 starting. Reset the machine when the agent is idle.
+              </Trans>
+            ) : failure === "STILL_RUNNING" ? (
+              <Trans>
+                The machine was not reset because its old VM has not exited. Its
+                saved disk and /work were kept. Try again later.
+              </Trans>
+            ) : failure === "TIMED_OUT" ? (
+              <Trans>
+                The machine was not reset because it did not stop in time. Its
+                saved disk and /work were kept. Try again in a minute.
+              </Trans>
+            ) : failure === "SHUTTING_DOWN" ? (
+              <Trans>
+                The machine was not reset because the server is shutting down.
+                Its saved disk and /work were kept. Try again after it restarts.
               </Trans>
             ) : (
               <Trans>The machine could not be reset. Try again.</Trans>

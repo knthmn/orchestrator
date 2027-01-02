@@ -1,5 +1,9 @@
 import type { Logger } from "pino";
 
+import { TIMED_OUT, within } from "@/server/within";
+
+const SHUTDOWN_TIMEOUT_MS = 72_000;
+
 declare global {
   var shutdownWork: { logger: Logger; work: () => Promise<void> } | undefined;
 }
@@ -27,4 +31,20 @@ export function onShutdown(logger: Logger, work: () => Promise<void>): void {
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);
   process.on("SIGHUP", shutdown);
+}
+
+export async function finishShutdown(
+  logger: Logger,
+  tasks: readonly Promise<unknown>[],
+  timeoutMs = SHUTDOWN_TIMEOUT_MS,
+): Promise<void> {
+  const results = await within(timeoutMs, Promise.allSettled(tasks));
+  if (results === TIMED_OUT) {
+    logger.error("The shutdown did not finish in time");
+    return;
+  }
+  const errors = results.flatMap((result) =>
+    result.status === "rejected" ? [result.reason as unknown] : [],
+  );
+  if (errors.length > 0) throw new AggregateError(errors);
 }
