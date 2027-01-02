@@ -779,6 +779,24 @@ describe("Machine", () => {
     expect(machine.state).toBe("stopped");
   });
 
+  it("syncs the disk twice, since one sync can leave files unreadable after a kill", () => {
+    expect(SYNC_COMMAND).toEqual(["/bin/sh", "-c", "sync; sync"]);
+  });
+
+  it("fails the start when the first sync fails, and the next one can succeed", async () => {
+    await addImage("image-a");
+    const machine = createMachine();
+    driver.failCommand = SYNC_COMMAND.join(" ");
+
+    await expect(machine.ensureRunning()).rejects.toThrow("failed to start");
+    expect(driver.vms[0]?.closed).toBe(1);
+    expect(machine.state).toBe("stopped");
+
+    driver.failCommand = undefined;
+    await machine.ensureRunning();
+    expect(machine.state).toBe("running");
+  });
+
   it("starts the machine when the balloon driver cannot be loaded", async () => {
     await addImage("image-a");
     const machine = createMachine();

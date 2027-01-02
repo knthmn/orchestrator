@@ -668,7 +668,7 @@ export class Machine {
       expired.abort();
       await this.#dispose(vm);
       if (aborted.aborted) return "discarded";
-      // Logs the agent ID and the save error, no user data.
+      // Logs the agent ID and the save error, which can include host paths and qemu-img output, no user data.
       // bearer:disable javascript_lang_logger_leak
       logger.error(
         { err: error, owner },
