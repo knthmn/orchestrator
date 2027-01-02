@@ -33,7 +33,7 @@ import {
   GondolinRunner,
   type Leftovers,
 } from "@/server/machines/GondolinRunner";
-import { FLUSH_COMMAND } from "@/server/machines/Machine";
+import { SYNC_COMMAND } from "@/server/machines/Machine";
 import {
   machinePaths,
   type MachinePaths,
@@ -463,7 +463,7 @@ describe("GondolinRunner", () => {
     const resetting = runner.reset("agent-1", { deleteWork: false });
     await expect
       .poll(() => flush)
-      .toHaveBeenCalledWith(FLUSH_COMMAND, expect.anything());
+      .toHaveBeenCalledWith(SYNC_COMMAND, expect.anything());
     expect(await runner.reset("agent-1", { deleteWork: true })).toBe("busy");
     await expect(run(runner.env("agent-1", dataDir), "true")).rejects.toThrow(
       "it is being reset",
@@ -513,7 +513,7 @@ describe("GondolinRunner", () => {
       await run(runner.env(owner, dataDir), "true");
     const [hung, immortal, healthy] = driver.vms;
     if (!hung || !immortal || !healthy) throw new Error("no VM");
-    hung.hangCommand = FLUSH_COMMAND.join(" ");
+    hung.hangCommand = SYNC_COMMAND.join(" ");
     immortal.ignoresKill = true;
     const logged = vi.spyOn(logger, "error");
     vi.useFakeTimers({

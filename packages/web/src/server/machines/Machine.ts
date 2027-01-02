@@ -66,8 +66,7 @@ export function loadBalloonScript(arch: keyof typeof INIT_MODULE_SYSCALL) {
   return `if [ ! -d /sys/module/virtio_balloon ]; then gzip -dc "/usr/lib/modules/$(uname -r)/kernel/drivers/virtio/virtio_balloon.ko.gz" | perl -e '${load}'; fi`;
 }
 
-export const SYNC_COMMAND = ["/bin/sh", "-c", "sync"];
-export const FLUSH_COMMAND = ["/bin/sh", "-c", "sync; sync"];
+export const SYNC_COMMAND = ["/bin/sh", "-c", "sync; sync"];
 export const TRIM_COMMAND = [
   "/bin/sh",
   "-c",
@@ -681,7 +680,7 @@ export class Machine {
     const flushed = await within(
       timeoutMs,
       vm
-        .exec(FLUSH_COMMAND, { signal: controller.signal })
+        .exec(SYNC_COMMAND, { signal: controller.signal })
         .then(({ exitCode }) => exitCode === 0)
         .catch(() => false),
       aborted,
@@ -802,6 +801,7 @@ export class Machine {
     });
     await this.#prepare(vm, source);
     await this.#mountWorkDisk(vm, workDisk);
+    await checkedExec(vm, SYNC_COMMAND);
     const ssh = await vm.enableSsh();
     this.deps.logger.info(
       { owner, source: source.kind, durationMs: Date.now() - started },

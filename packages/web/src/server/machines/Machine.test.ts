@@ -25,7 +25,6 @@ import {
 import type { Accelerator } from "@/server/machines/driver";
 import { machineArch } from "@/server/machines/images";
 import {
-  FLUSH_COMMAND,
   loadBalloonScript,
   Machine,
   MACHINE_DAEMON_PATH,
@@ -612,7 +611,7 @@ describe("Machine", () => {
     await machine.ensureRunning();
     const vm = driver.vms[0];
     if (vm === undefined) throw new Error("No VM");
-    vm.hangCommand = FLUSH_COMMAND.join(" ");
+    vm.hangCommand = SYNC_COMMAND.join(" ");
     const stopped = machine.stop();
     await vi.advanceTimersByTimeAsync(29_000);
     expect(vm.kills).toEqual([]);
@@ -652,7 +651,7 @@ describe("Machine", () => {
     await machine.ensureRunning();
     const vm = driver.vms[0];
     if (vm === undefined) throw new Error("No VM");
-    vm.hangCommand = FLUSH_COMMAND.join(" ");
+    vm.hangCommand = SYNC_COMMAND.join(" ");
     vm.ignoresKill = true;
     const removeDisks = vi.fn(() => Promise.resolve());
     const reset = machine.reset(removeDisks);
@@ -714,17 +713,19 @@ describe("Machine", () => {
       vm.commands.filter(
         (command) => command.join(" ") === SYNC_COMMAND.join(" "),
       ).length;
+    expect(syncs()).toBe(1);
 
     await vi.advanceTimersByTimeAsync(90_000);
-    expect(syncs()).toBe(3);
+    expect(syncs()).toBe(4);
 
     release();
     await vi.advanceTimersByTimeAsync(30_000);
-    expect(syncs()).toBe(4);
+    expect(syncs()).toBe(5);
 
     await machine.close();
+    expect(syncs()).toBe(6);
     await vi.advanceTimersByTimeAsync(60_000);
-    expect(syncs()).toBe(4);
+    expect(syncs()).toBe(6);
   });
 
   it("skips a sync while the previous one is still running", async () => {
@@ -744,7 +745,7 @@ describe("Machine", () => {
       vm.commands.filter(
         (command) => command.join(" ") === SYNC_COMMAND.join(" "),
       ),
-    ).toHaveLength(1);
+    ).toHaveLength(2);
 
     vm.running = false;
     await machine.ensureRunning();
@@ -755,7 +756,7 @@ describe("Machine", () => {
       next.commands.filter(
         (command) => command.join(" ") === SYNC_COMMAND.join(" "),
       ),
-    ).toHaveLength(2);
+    ).toHaveLength(3);
     release();
   });
 
