@@ -17,6 +17,7 @@ import {
   authenticatedProcedure,
   personActor,
 } from "@/server/endpoints/procedure";
+import { RESET_FAILURES } from "@/server/machines/Runner";
 import { unwrapOrThrowORPC } from "@/server/resultUtils";
 import { toAgentDto } from "@/server/services/AgentService";
 
@@ -30,6 +31,10 @@ const agentErrors = {
   SCOPE_NOT_FOUND: { status: 404 },
   SCOPE_NOT_MANAGED: { status: 403 },
   AGENT_BUSY: { status: 409 },
+  MACHINE_NOT_RESET: {
+    status: 503,
+    data: z.object({ reason: z.enum(RESET_FAILURES) }),
+  },
   AGENT_ARCHIVED: { status: 409 },
   NOT_ADMINISTRATOR: { status: 403 },
 };

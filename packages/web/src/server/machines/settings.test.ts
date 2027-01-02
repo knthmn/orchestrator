@@ -37,6 +37,7 @@ describe("readMachineSettings", () => {
       workDiskSize: "32G",
       maxRunningMachines: 6,
       maxConcurrentStarts: 1,
+      minFreeMemoryToStart: "1G",
       idleStopMinutes: 5,
       allowSoftwareEmulation: false,
       mounts: [],

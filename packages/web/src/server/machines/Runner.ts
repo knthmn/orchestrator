@@ -37,7 +37,13 @@ export function isOverlayMount(mount: SharedMount): mount is OverlayMount {
   return "layers" in mount;
 }
 
-export type ResetResult = "reset" | "busy";
+export const RESET_FAILURES = [
+  "STILL_RUNNING",
+  "TIMED_OUT",
+  "SHUTTING_DOWN",
+] as const;
+export type ResetFailure = (typeof RESET_FAILURES)[number];
+export type ResetResult = "reset" | "busy" | { failed: ResetFailure };
 
 export interface Runner {
   readonly placeholders: PlaceholderRegistry;
@@ -46,6 +52,8 @@ export interface Runner {
   stop(owner: string): Promise<void>;
   reset(owner: string, options: { deleteWork: boolean }): Promise<ResetResult>;
   status(owner: string): MachineStatus;
+  takeNotice(owner: string): Promise<string | undefined>;
   stopAdmission(): void;
+  readonly stopping: boolean;
   close(): Promise<void>;
 }

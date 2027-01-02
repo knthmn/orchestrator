@@ -39,6 +39,8 @@ export type SshEndpoint = {
   identityFile: string;
 };
 
+export type VmExit = { outOfMemory: Promise<boolean> };
+
 export interface MachineVm {
   exec(
     command: readonly string[],
@@ -47,7 +49,9 @@ export interface MachineVm {
   writeFile(path: string, data: Uint8Array): Promise<void>;
   enableSsh(): Promise<SshEndpoint>;
   isRunning(): boolean;
-  checkpoint(path: string): Promise<void>;
+  onExit(listener: (exit: VmExit) => void): void;
+  kill(signal: "SIGTERM" | "SIGKILL"): void;
+  checkpoint(path: string, signal: AbortSignal): Promise<void>;
   close(): Promise<void>;
 }
 

@@ -8,11 +8,13 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 
+import { readOutOfMemoryKills } from "../metrics/memory.ts";
 import type {
   Accelerator,
   ExecResult,
   MachineDriver,
   MachineVm,
+  VmExit,
 } from "./driver.ts";
 import { configureGondolinState } from "./gondolinState.ts";
 import { machineArch } from "./images.ts";
@@ -42,6 +44,7 @@ export function createGondolinDriver(paths: MachinePaths): MachineDriver {
     },
     async boot(source, settings) {
       const gondolin = await loadSdk();
+      const killsBefore = await readOutOfMemoryKills();
       const { VM, VmCheckpoint, RealFSProvider, ReadonlyProvider } = gondolin;
       const options = {
         sandbox: {
@@ -86,21 +89,47 @@ export function createGondolinDriver(paths: MachinePaths): MachineDriver {
         source.kind === "checkpoint"
           ? await VmCheckpoint.load(source.path).resume<Vm>(options)
           : await VM.create(options);
-      return wrapVm(vm);
+      return wrapVm(vm, killsBefore);
     },
   };
 }
 
-function wrapVm(vm: Vm): MachineVm {
-  let stoppingPid: number | null = null;
+export async function killedForMemory(
+  exit: { signal: NodeJS.Signals | null; requested: boolean },
+  killsBefore: number | undefined,
+  readKills = readOutOfMemoryKills,
+): Promise<boolean> {
+  if (exit.signal !== "SIGKILL" || exit.requested) return false;
+  const kills = await readKills();
+  return (
+    kills !== undefined && killsBefore !== undefined && kills > killsBefore
+  );
+}
+
+function wrapVm(vm: Vm, killsBefore: number | undefined): MachineVm {
+  let killed = false;
+  let exited = false;
+  const exitListeners: ((exit: VmExit) => void)[] = [];
+  vm.onExit(({ signal, requested }) => {
+    exited = true;
+    const outOfMemory = killedForMemory(
+      { signal, requested: killed || requested === true },
+      killsBefore,
+    );
+    for (const listener of exitListeners) listener({ outOfMemory });
+  });
   let closeSsh: (() => Promise<void>) | undefined;
   const releaseSsh = async () => {
     const close = closeSsh;
     closeSsh = undefined;
     await close?.();
   };
+  const refuseRestart = () => {
+    if (exited) throw new Error("The VM has exited");
+  };
   return {
     async exec(command, options) {
+      refuseRestart();
       const result = await vm.exec(
         [...command],
         options?.signal === undefined ? {} : { signal: options.signal },
@@ -112,9 +141,11 @@ function wrapVm(vm: Vm): MachineVm {
       } satisfies ExecResult;
     },
     async writeFile(path, data) {
+      refuseRestart();
       await vm.fs.writeFile(path, data);
     },
     async enableSsh() {
+      refuseRestart();
       const access = await vm.enableSsh({ user: "root" });
       closeSsh = () => access.close();
       return {
@@ -125,7 +156,7 @@ function wrapVm(vm: Vm): MachineVm {
       };
     },
     isRunning() {
-      const pid = vm.getHostPid() ?? stoppingPid;
+      const pid = vm.getHostPid();
       if (pid === null) return false;
       try {
         process.kill(pid, 0);
@@ -134,24 +165,38 @@ function wrapVm(vm: Vm): MachineVm {
         return (error as NodeJS.ErrnoException).code !== "ESRCH";
       }
     },
-    async checkpoint(path) {
-      stoppingPid ??= vm.getHostPid();
+    onExit(listener) {
+      exitListeners.push(listener);
+    },
+    kill(signal) {
+      const pid = vm.getHostPid();
+      if (pid === null) return;
+      killed = true;
+      try {
+        process.kill(pid, signal);
+      } catch {
+        return;
+      }
+    },
+    async checkpoint(path, signal) {
       await releaseSsh();
-      await vm.checkpoint(path);
+      await vm.checkpoint(path, { signal });
     },
     async close() {
-      stoppingPid ??= vm.getHostPid();
       await releaseSsh().catch(() => undefined);
       await vm.close();
     },
   };
 }
 
+const OUT_OF_MEMORY_SCORE = 1000;
+
 export function qemuWrapperScript(qemu: string, workDisk: string): string {
   return [
     "#!/usr/bin/perl",
     "use POSIX ();",
     "POSIX::setsid();",
+    `if (open(my $score, ">", "/proc/self/oom_score_adj")) { print $score "${String(OUT_OF_MEMORY_SCORE)}"; close($score); }`,
     `my $drive = 'file=${perlQuoted(workDisk.replaceAll(",", ",,"))},format=raw,if=none,id=work,cache=writeback,discard=unmap';`,
     'my $device = (grep { /^microvm(?:,|$)/ } @ARGV) ? "virtio-blk-device" : "virtio-blk-pci";',
     `push @ARGV, "-drive", $drive, "-device", "$device,drive=work,serial=${WORK_DISK_SERIAL}";`,

@@ -1,9 +1,6 @@
 import { posix } from "node:path";
 
-import {
-  BACKGROUND_CONTEXT,
-  type Context,
-} from "@earendil-works/chord/context";
+import { type Context } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { err, ok, type Result } from "neverthrow";
 
@@ -13,8 +10,9 @@ import {
   INTEGRATIONS_BIN_PATH,
 } from "@/server/integrations/clis";
 import { mintGithubCommandToken } from "@/server/integrations/githubApp";
-import { MachineWaitError } from "@/server/machines/MachineCapacity";
+import { machineFailure } from "@/server/machines/machineErrors";
 import type { PlaceholderGrant } from "@/server/machines/placeholders";
+import { removeCommandHome } from "@/server/services/commandHome";
 import type { IntegrationRow } from "@/server/services/IntegrationService";
 import { callTool } from "@/server/triggers/handlerSandbox";
 import { publicFetch } from "@/server/triggers/hosts";
@@ -267,10 +265,9 @@ export async function runIntegrationCommand(
     const home = await env.createTempDir("connection-", context);
     if (!home.ok)
       return denied(
-        home.error.cause instanceof MachineWaitError
-          ? home.error.message
-          : "Could not isolate client configuration.",
+        machineFailure(home.error) ?? "Could not isolate client configuration.",
       );
+    let failure: Error | undefined;
     try {
       const unchanged = async () => {
         const now = await current(connection.id);
@@ -376,8 +373,9 @@ export async function runIntegrationCommand(
         audit(
           result.ok && result.value.exitCode === 0 ? "succeeded" : "failed",
         );
-        if (!result.ok && result.error.cause instanceof MachineWaitError)
-          return err(result.error.message);
+        if (!result.ok) failure = result.error;
+        const reason = failure && machineFailure(failure);
+        if (reason !== undefined) return err(reason);
         if (!result.ok && kind !== "notion" && result.error.code === "timeout")
           return err(
             `The ${service} command timed out. A write may have reached ${service}. Check the remote state before retrying.`,
@@ -403,11 +401,7 @@ export async function runIntegrationCommand(
         issued.release();
       }
     } finally {
-      await env.remove(
-        home.value,
-        { recursive: true, force: true },
-        BACKGROUND_CONTEXT,
-      );
+      await removeCommandHome(env, home.value, failure);
     }
   } catch {
     audit("failed");

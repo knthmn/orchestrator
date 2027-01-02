@@ -1,5 +1,11 @@
 import type { Logger } from "pino";
 
+import type { Cradle } from "@/server/cradle";
+import { TIMED_OUT, within } from "@/server/within";
+
+const RUNNING_TOOLS_MS = 10_000;
+const SHUTDOWN_TIMEOUT_MS = 65_000;
+
 declare global {
   var shutdownWork: { logger: Logger; work: () => Promise<void> } | undefined;
 }
@@ -27,4 +33,53 @@ export function onShutdown(logger: Logger, work: () => Promise<void>): void {
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);
   process.on("SIGHUP", shutdown);
+}
+
+export async function finishShutdown(
+  logger: Logger,
+  tasks: readonly Promise<unknown>[],
+  timeoutMs = SHUTDOWN_TIMEOUT_MS,
+): Promise<void> {
+  const results = await within(timeoutMs, Promise.allSettled(tasks));
+  if (results === TIMED_OUT) {
+    logger.error("The shutdown did not finish in time");
+    return;
+  }
+  const errors = results.flatMap((result) =>
+    result.status === "rejected" ? [result.reason as unknown] : [],
+  );
+  if (errors.length > 0) throw new AggregateError(errors);
+}
+
+export async function shutDownServices(
+  cradle: Pick<
+    Cradle,
+    | "agentSessions"
+    | "attachments"
+    | "logger"
+    | "metrics"
+    | "metricsSampler"
+    | "modelQuota"
+    | "runner"
+    | "skills"
+    | "triggerScheduler"
+  >,
+): Promise<void> {
+  cradle.runner.stopAdmission();
+  cradle.attachments.stop();
+  const quota = cradle.modelQuota.stop();
+  const sampler = cradle.metricsSampler.stop();
+  const triggers = cradle.triggerScheduler.stop();
+  const early = Promise.allSettled([quota, sampler, triggers]);
+  await cradle.agentSessions.waitForTools(RUNNING_TOOLS_MS);
+  const sessions = cradle.agentSessions.close();
+  const machines = cradle.runner.close();
+  await finishShutdown(cradle.logger, [
+    quota,
+    triggers,
+    sessions,
+    machines,
+    Promise.allSettled([early, sessions]).then(() => cradle.metrics.stop()),
+    Promise.allSettled([machines]).then(() => cradle.skills.flush()),
+  ]);
 }

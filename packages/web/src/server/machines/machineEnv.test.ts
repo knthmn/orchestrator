@@ -16,8 +16,8 @@ import {
   vi,
 } from "vite-plus/test";
 
-import { MachineWaitError } from "@/server/machines/MachineCapacity";
 import { MachineConnection, machineEnv } from "@/server/machines/machineEnv";
+import { MachineWaitError } from "@/server/machines/machineErrors";
 
 const context = BACKGROUND_CONTEXT;
 const logger = pino({ level: "silent" });
@@ -47,6 +47,10 @@ function fakeMachine() {
       return () => {
         machine.held--;
       };
+    },
+    lossReason: undefined as string | undefined,
+    loss() {
+      return () => Promise.resolve(machine.lossReason);
     },
     onStop(listener: () => void) {
       stopListeners.add(listener);
@@ -168,6 +172,19 @@ describe("machineEnv", () => {
     const exec = await env.exec("true", undefined, context);
     expect(!home.ok && home.error.cause).toBe(machine.failure);
     expect(!exec.ok && exec.error.cause).toBe(machine.failure);
+  });
+
+  it("reports the loss of the VM to the running command", async () => {
+    const env = machineEnv(machine, connection, "machine:a", dir);
+    await run(env, "true");
+    const running = env.exec("sleep 30", undefined, context);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    machine.lossReason = "The machine was killed";
+    machine.stop();
+    const result = await running;
+    expect(result.ok ? "" : result.error.message).toBe(
+      "The machine was killed",
+    );
   });
 
   it("returns the reason when the machine cannot start", async () => {

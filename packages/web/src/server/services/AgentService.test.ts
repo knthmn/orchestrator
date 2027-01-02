@@ -858,6 +858,18 @@ describe("AgentService", () => {
           await cradle.agents.resetMachine(agent.id, { deleteWork: false })
         )._unsafeUnwrapErr(),
       ).toEqual({ type: "AGENT_BUSY" });
+      runner.busy.delete(agent.id);
+
+      runner.resetFailure = "STILL_RUNNING";
+      expect(
+        (
+          await cradle.agents.resetMachine(agent.id, { deleteWork: false })
+        )._unsafeUnwrapErr(),
+      ).toEqual({
+        type: "MACHINE_NOT_RESET",
+        data: { reason: "STILL_RUNNING" },
+      });
+      runner.resetFailure = undefined;
     });
 
     it("refuses a reset when another process holds the desk session", async () => {

@@ -85,6 +85,7 @@ const MachineSettingsSchema = z
     workDiskSize: size.default("32G"),
     maxRunningMachines: z.int().positive().default(6),
     maxConcurrentStarts: z.int().positive().default(1),
+    minFreeMemoryToStart: size.default("1G"),
     idleStopMinutes: z.number().positive().max(35_000).default(5),
     allowSoftwareEmulation: z.boolean().default(false),
     mounts: z

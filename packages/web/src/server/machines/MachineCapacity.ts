@@ -1,16 +1,20 @@
 import type { Logger } from "pino";
 
 import type { SshEndpoint } from "./driver.ts";
-import { Machine, MachineUnavailableError } from "./Machine.ts";
+import type { Machine } from "./Machine.ts";
+import { MachineUnavailableError, MachineWaitError } from "./machineErrors.ts";
 import { MACHINE_START_TIMEOUT_MS } from "./Runner.ts";
-import type { MachineSettings } from "./settings.ts";
+import { type MachineSettings, sizeInBytes } from "./settings.ts";
 
 type Waiter = (result: SshEndpoint | Error) => void;
 type Requests = Set<Waiter>;
 
 export type IdleOwners = (owners: string[]) => Promise<ReadonlySet<string>>;
 
-export class MachineWaitError extends MachineUnavailableError {}
+export type FreeMemory = () => Promise<number | undefined>;
+
+class CancelledError extends MachineUnavailableError {}
+
 const RETRY_MS = 1_000;
 
 export class MachineCapacity {
@@ -22,10 +26,14 @@ export class MachineCapacity {
     | undefined;
   #closed = false;
   #checking = false;
+  #readingMemory = false;
+  #freeMemory: { bytes: number | undefined } | undefined;
+  #memoryShort = false;
   #retry: ReturnType<typeof setTimeout> | undefined;
 
   constructor(
     private readonly logger: Logger,
+    private readonly freeMemory: FreeMemory,
     private readonly idleOwners?: IdleOwners,
   ) {}
 
@@ -38,8 +46,7 @@ export class MachineCapacity {
     signal?: AbortSignal,
     timeoutMs = MACHINE_START_TIMEOUT_MS,
   ): Promise<SshEndpoint> {
-    if (signal?.aborted)
-      throw new MachineUnavailableError("the call was cancelled");
+    if (signal?.aborted) throw new CancelledError("the call was cancelled");
     const endpoint = machine.endpoint;
     if (endpoint) return endpoint;
     if (this.#closed || machine.closing)
@@ -54,9 +61,11 @@ export class MachineCapacity {
     return new Promise<SshEndpoint>((resolve, reject) => {
       const expired = () =>
         new MachineWaitError(
-          this.#queue.has(machine)
-            ? `no machine slot became available within ${String(limit / 1000)} seconds. The call did not run. Coordinate with other agents by message and retry later.`
-            : `it did not start within ${String(limit / 1000)} seconds. The call did not run. Try again later.`,
+          this.#queue.has(machine) && this.#memoryShort
+            ? `memory is short, and not enough became free within ${String(limit / 1000)} seconds. The call did not run. Try again later.`
+            : this.#queue.has(machine)
+              ? `no machine slot became available within ${String(limit / 1000)} seconds. The call did not run. Coordinate with other agents by message and retry later.`
+              : `it did not start within ${String(limit / 1000)} seconds. The call did not run. Try again later.`,
         );
       const finish: Waiter = (result) => {
         if (!(result instanceof Error) && Date.now() - since >= limit)
@@ -74,7 +83,7 @@ export class MachineCapacity {
               ? "ready"
               : result instanceof MachineWaitError
                 ? "expired"
-                : signal?.aborted || machine.closing || this.#closed
+                : result instanceof CancelledError
                   ? "cancelled"
                   : "failed",
           },
@@ -84,7 +93,7 @@ export class MachineCapacity {
         else resolve(result);
       };
       const abort = () => {
-        finish(new MachineUnavailableError("the call was cancelled"));
+        finish(new CancelledError("the call was cancelled"));
       };
       const timer = setTimeout(() => {
         finish(expired());
@@ -104,7 +113,7 @@ export class MachineCapacity {
     const requests = this.#queue.get(machine) ?? this.#starting.get(machine);
     if (requests)
       for (const finish of requests)
-        finish(new MachineUnavailableError("the machine is closing"));
+        finish(new CancelledError("the machine is closing"));
   }
 
   close(): void {
@@ -127,6 +136,12 @@ export class MachineCapacity {
     clearTimeout(this.#retry);
     if (this.#closed || !this.#queue.size) return;
     for (const [machine, requests] of this.#queue) {
+      const { stuck } = machine;
+      if (stuck !== undefined) {
+        for (const finish of requests) finish(stuck);
+        continue;
+      }
+      if (this.#occupied.has(machine)) continue;
       let settings: MachineSettings;
       try {
         settings = machine.readSettings();
@@ -143,16 +158,28 @@ export class MachineCapacity {
           );
         continue;
       }
-      if (
-        this.#starting.size >= settings.maxConcurrentStarts ||
-        this.#occupied.has(machine)
-      )
-        break;
+      if (this.#starting.size >= settings.maxConcurrentStarts) break;
       if (this.#occupied.size >= settings.maxRunningMachines) {
-        if (!this.#checking && this.idleOwners && !this.#stopping())
-          void this.#makeRoom(machine, this.idleOwners);
+        this.#memoryShort = false;
+        this.#requestRoom(machine);
         break;
       }
+      if (this.#othersRun()) {
+        const free = this.#freeMemory;
+        this.#freeMemory = undefined;
+        if (free === undefined) {
+          void this.#readFreeMemory();
+          break;
+        }
+        this.#memoryShort =
+          free.bytes !== undefined &&
+          free.bytes < sizeInBytes(settings.minFreeMemoryToStart);
+        if (this.#memoryShort) {
+          this.#requestRoom(machine);
+          break;
+        }
+      }
+      this.#memoryShort = false;
       this.#queue.delete(machine);
       this.#starting.set(machine, requests);
       this.#occupied.add(machine);
@@ -182,7 +209,7 @@ export class MachineCapacity {
       const ssh = await machine.ensureRunning(settings);
       for (const finish of requests) finish(ssh);
     } catch (error) {
-      this.#occupied.delete(machine);
+      if (machine.stuck === undefined) this.#occupied.delete(machine);
       for (const finish of requests)
         finish(
           error instanceof Error
@@ -193,6 +220,30 @@ export class MachineCapacity {
       this.#starting.delete(machine);
       this.#admit();
     }
+  }
+
+  #othersRun() {
+    return [...this.#occupied].some((machine) => machine.stuck === undefined);
+  }
+
+  async #readFreeMemory() {
+    if (this.#readingMemory) return;
+    this.#readingMemory = true;
+    try {
+      this.#freeMemory = { bytes: await this.freeMemory() };
+    } catch (error) {
+      this.#freeMemory = { bytes: undefined };
+      this.logger.warn({ err: error }, "Could not read the free memory");
+    } finally {
+      this.#readingMemory = false;
+    }
+    this.#admit();
+    this.#freeMemory = undefined;
+  }
+
+  #requestRoom(machine: Machine) {
+    if (!this.#checking && this.idleOwners && !this.#stopping())
+      void this.#makeRoom(machine, this.idleOwners);
   }
 
   #stopping() {
@@ -216,9 +267,10 @@ export class MachineCapacity {
       );
       if (
         this.#closed ||
-        this.#queue.keys().next().value !== head ||
+        !this.#queue.has(head) ||
         this.#stopping() ||
-        this.#occupied.size < head.readSettings().maxRunningMachines
+        (!this.#memoryShort &&
+          this.#occupied.size < head.readSettings().maxRunningMachines)
       )
         return;
       const candidate = candidates.find(

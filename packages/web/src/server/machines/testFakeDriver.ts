@@ -6,6 +6,7 @@ import type {
   MachineDriver,
   MachineVm,
   MachineVmSettings,
+  VmExit,
 } from "./driver.ts";
 
 export class FakeVm implements MachineVm {
@@ -52,10 +53,29 @@ export class FakeVm implements MachineVm {
     return this.running;
   }
 
-  async checkpoint(path: string) {
+  readonly kills: string[] = [];
+  ignoresKill = false;
+  readonly #exitListeners: ((exit: VmExit) => void)[] = [];
+
+  onExit(listener: (exit: VmExit) => void) {
+    this.#exitListeners.push(listener);
+  }
+
+  exit(outOfMemory = false) {
+    this.running = false;
+    for (const listener of this.#exitListeners)
+      listener({ outOfMemory: Promise.resolve(outOfMemory) });
+  }
+
+  kill(signal: "SIGTERM" | "SIGKILL") {
+    this.kills.push(signal);
+    if (!this.ignoresKill) this.running = false;
+  }
+
+  async checkpoint(path: string, signal: AbortSignal) {
     this.checkpoints++;
     await (this.checkpointGate ?? Promise.resolve());
-    this.running = false;
+    signal.throwIfAborted();
     writeFileSync(path, this.buildId);
   }
 

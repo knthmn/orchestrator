@@ -88,13 +88,17 @@ Each agent keeps `/work` on a disk of its own, separate from the root disk:
 - Chat history and attachments stay, since they live outside the machine folder. Archived agents can be reset and stay archived. Resetting an archived agent with `/work` frees its disk space; if it is revived later, it starts with an empty `/work`.
 - Reset is refused while the agent or one of its subagents works, a tool call runs, the machine is starting or another reset runs. Try again when the agent is idle.
 - An agent that manages its scope resets machines of agents in its scope with `reset_machine` (`delete_work` for `/work`). It cannot reset its own machine.
+- A reset does not save the root disk. It finishes or fails within 30 seconds. If it fails, the message names the reason, the saved disk and `/work` stay, and you can try again.
 - Nothing is reset or deleted automatically. Archiving keeps the machine folder.
 
 ## Behavior
 
 - **Lifecycle:** a machine starts when a tool first needs it and a [slot](#machine-slots) is available. It saves its disk and stops after `idleStopMinutes` without a tool call, and when the server stops on `SIGINT`, `SIGTERM` or `SIGHUP`.
+- **Server stop:** running tool calls get 10 seconds to end, then all machines save in parallel within another 60 seconds. The log names each agent whose machine was not saved. Give the container a stop timeout above 75 seconds, such as `stop_grace_period: 90s` in Docker Compose; Docker's default of 10 seconds loses changes outside `/work`.
 - **Crashes:**
-  - If a machine's VM crashes, for example when the host runs out of memory, the server saves its disk as on a stop, and the next tool call starts the machine from it. Running processes end, and changes from up to the last 30 seconds can be lost, since the server syncs the VM's disk every 30 seconds.
+  - If a machine's VM crashes, for example when memory runs out, the running command fails at once with the reason, the server saves the disk as on a stop, and the next tool call starts the machine from it. Running processes end, and changes from up to the last 30 seconds can be lost, since the server syncs the VM's disk every 30 seconds. The root disk has no journal, so a crash while files are being written can also damage files outside `/work`. If the machine then misbehaves, reset it. If no command was running, the next command's result includes the reason.
+  - If a VM does not respond, a stop waits 30 seconds for it to write its files, then ends it and saves the disk. A save takes at most 2 minutes. If it fails, the machine returns to its last saved disk, `/work` keeps its changes, and the next command's result says so.
+  - A machine never starts while its old VM still runs. Until that VM exits, tool calls and resets fail with this reason; try again later.
   - If the server itself crashes, changes outside `/work` since the last stop are lost.
   - Mounts are host folders and keep every change.
   - The [work disk](#work-disk) survives both crashes. Its file system replays its journal at the next start; as on the root disk, changes from up to the last 30 seconds that no program synced can be lost.
@@ -102,7 +106,7 @@ Each agent keeps `/work` on a disk of its own, separate from the root disk:
 - **Network:** the VM reaches HTTP and HTTPS on public addresses. Loopback, private and link-local addresses are blocked, so the VM cannot reach host services except those listed in `services`. Other TCP protocols, such as SSH, and UDP other than DNS do not work.
 - **Git:** the agent can clone public repositories over HTTPS. For an authorized GitHub or GitLab connection, use [`github_git`](github.md#running-gh-and-git) or [`gitlab_git`](gitlab.md#running-glab-and-git) with the checkout directory and matching HTTPS remote. Its credential helper lasts one invocation and supplies a [placeholder](integrations.md#placeholders), not the token; ordinary `bash` commands do not inherit it. A mounted checkout also works without a command grant.
 - **Memory:** the server sets `vm.overcommit_memory=1` at each start, so the kernel allows reservations larger than the VM's memory. Some tools reserve more than they use; oxlint with JS plugins reserves about 6 GiB per thread. If processes use more memory than the VM has, the kernel kills a process, which can be any process in the VM. The VM has no swap.
-- **Host memory:** a VM returns memory that its processes free to the host. 40 seconds after a machine's last tool call ends, the server also drops the VM's file cache, so the next build reads its files from disk again. A running machine uses the host memory its processes need, up to `memory`. If the host runs out of memory, it can kill a VM.
+- **Host memory:** a VM returns memory that its processes free to the host. 40 seconds after a machine's last tool call ends, the server also drops the VM's file cache, so the next build reads its files from disk again. A running machine uses the host memory its processes need, up to `memory`. If memory runs out, in the container's limit or on the host, the kernel kills VMs before the server, usually the largest first.
 - **Usage:** every 5 seconds the server reads `/proc/meminfo` and `/proc/stat` in each running machine. Used memory is `MemTotal` minus `MemAvailable`. CPU is the busy share of all the machine's CPUs since the previous reading, so it shows from the second reading on. Reading does not count as activity and never delays the idle stop. The numbers stay in server memory, and a stopped machine has none. The Agents page shows them.
 - **Socket paths:** on Linux, VM sockets go to `$DATA_DIR/machines/tmp`, so `DATA_DIR` can be at most 56 bytes long. The server sets `TMPDIR` to that folder.
 
@@ -111,6 +115,7 @@ Each agent keeps `/work` on a disk of its own, separate from the root disk:
 - An agent and its subagents share one machine slot. Calls that need to start a machine, including commands and uploads that read guest files, queue in arrival order across scopes. Each waiting machine keeps one place until its last caller leaves. Model requests, messages and server-only tools do not queue.
 - Check the Agents table, the desk's Details panel or `machine_state` in `list_agents`. **Queued** means the machine is waiting for a slot. **Saving** means the server is saving its disk and stopping it. Neither state means the call failed.
 - When the queue needs room, the server saves and stops one eligible machine at a time, starting with the one whose last tool call ended earliest. The machine must have been ready for at least 30 seconds, with no active tool calls. The agent and all its subagents must have finished their turns. Files survive a stop, but background processes end. The normal `idleStopMinutes` rule still applies.
+- If another machine runs, a start also waits until `minFreeMemoryToStart` is free: what is left of the container's memory limit, or else the host's available memory. The server stops idle machines by the same rule to free memory.
 - Queueing and startup share a 120-second limit, or less if the call has an earlier deadline. A call that expires or is cancelled will not run later. **Stop** cancels the desk's waits but not its subagents' waits. Archiving cancels both. If all slots stay busy, message another agent to arrange a handoff and retry after it and its subagents finish their turns.
 
 ## Settings
@@ -125,6 +130,7 @@ Optional settings go in `$DATA_DIR/machines.json`, read at each machine start: a
   "workDiskSize": "32G",
   "maxRunningMachines": 6,
   "maxConcurrentStarts": 1,
+  "minFreeMemoryToStart": "1G",
   "idleStopMinutes": 5,
   "allowSoftwareEmulation": false,
   "mounts": [],
@@ -134,6 +140,7 @@ Optional settings go in `$DATA_DIR/machines.json`, read at each machine start: a
 
 - `maxRunningMachines` counts machines from the start of boot through idle time, saving and exit. This is not a memory reservation. Simultaneous memory spikes can still exhaust the host.
 - `maxConcurrentStarts` limits how many of those machines can start at once. Both limits must be positive integers. The server checks them before each start. Lowering a limit does not interrupt running machines.
+- `minFreeMemoryToStart` is the free memory that a start needs while another machine runs. It lowers the risk of running out of memory, but running machines can still grow.
 - Each running machine uses up to `memory` of the host's memory, and gives back what its processes free.
 - `workDiskSize` is the size of each agent's [work disk](#work-disk).
 - `allowSoftwareEmulation: true` runs without hardware acceleration, about ten times slower.

@@ -1,9 +1,6 @@
 import { posix } from "node:path";
 
-import {
-  BACKGROUND_CONTEXT,
-  type Context,
-} from "@earendil-works/chord/context";
+import { type Context } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { err, ok, type Result } from "neverthrow";
 
@@ -13,7 +10,8 @@ import {
   INTEGRATIONS_BIN_PATH,
 } from "@/server/integrations/clis";
 import { OAUTH_KIND } from "@/server/integrations/oauthKind";
-import { MachineWaitError } from "@/server/machines/MachineCapacity";
+import { machineFailure } from "@/server/machines/machineErrors";
+import { removeCommandHome } from "@/server/services/commandHome";
 
 import { chooseConnection, DISCOVERY_NOTE } from "./connectionChoice";
 import { redactedCommandOutput } from "./integrationCommandOutput";
@@ -186,9 +184,7 @@ export async function runOAuthCommand(
     const home = await env.createTempDir("connection-", context);
     if (!home.ok)
       return err(
-        home.error.cause instanceof MachineWaitError
-          ? home.error.message
-          : "Could not isolate client configuration.",
+        machineFailure(home.error) ?? "Could not isolate client configuration.",
       );
     const issued = deps.runner.placeholders.issue(env.id, {
       agentId: agentId ?? "",
@@ -201,6 +197,7 @@ export async function runOAuthCommand(
           (row) => row.id === connection.id && row.commandAccess,
         ) === true,
     });
+    let failure: Error | undefined;
     try {
       audit("allowed", connection.id);
       const streams = {
@@ -228,8 +225,9 @@ export async function runOAuthCommand(
         result.ok && result.value.exitCode === 0 ? "succeeded" : "failed",
         connection.id,
       );
-      if (!result.ok && result.error.cause instanceof MachineWaitError)
-        return err(result.error.message);
+      if (!result.ok) failure = result.error;
+      const reason = failure && machineFailure(failure);
+      if (reason !== undefined) return err(reason);
       if (!result.ok)
         return err(
           result.error.code === "timeout"
@@ -243,11 +241,7 @@ export async function runOAuthCommand(
       });
     } finally {
       issued.release();
-      await env.remove(
-        home.value,
-        { recursive: true, force: true },
-        BACKGROUND_CONTEXT,
-      );
+      await removeCommandHome(env, home.value, failure);
     }
   } catch {
     audit("failed");

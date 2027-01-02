@@ -11,7 +11,11 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { BACKGROUND_CONTEXT, withCancel } from "@earendil-works/chord/context";
+import {
+  BACKGROUND_CONTEXT,
+  withAbortSignal,
+  withCancel,
+} from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { localDaemon } from "@earendil-works/pi-env";
 import { ok } from "neverthrow";
@@ -29,6 +33,7 @@ import {
   GondolinRunner,
   type Leftovers,
 } from "@/server/machines/GondolinRunner";
+import { SYNC_COMMAND } from "@/server/machines/Machine";
 import {
   machinePaths,
   type MachinePaths,
@@ -57,6 +62,7 @@ describe("GondolinRunner", () => {
   let runner: GondolinRunner;
   let logger: Logger;
   let limits: { maxRunningMachines: number; maxConcurrentStarts: number };
+  const freeMemory = vi.fn<() => Promise<number | undefined>>();
   const idleOwners =
     vi.fn<(owners: string[]) => Promise<ReadonlySet<string>>>();
 
@@ -78,6 +84,7 @@ describe("GondolinRunner", () => {
       onExit: vi.fn(),
     };
     limits = { maxRunningMachines: 6, maxConcurrentStarts: 1 };
+    freeMemory.mockReset().mockResolvedValue(undefined);
     idleOwners.mockReset().mockResolvedValue(new Set());
     logger = pino({ level: "silent" });
     runner = new GondolinRunner({
@@ -89,6 +96,7 @@ describe("GondolinRunner", () => {
       daemonFile: join(dataDir, "daemon"),
       daemonCommand: () => [localDaemon()],
       leftovers,
+      freeMemory,
       settings: () =>
         ok({
           memory: "2G",
@@ -96,6 +104,7 @@ describe("GondolinRunner", () => {
           diskSize: "16G",
           workDiskSize: "32G",
           ...limits,
+          minFreeMemoryToStart: "1G",
           idleStopMinutes: 5,
           allowSoftwareEmulation: false,
           mounts: [],
@@ -343,16 +352,15 @@ describe("GondolinRunner", () => {
     limits.maxRunningMachines = 1;
     driver.failSetup = true;
     const boot = driver.boot.bind(driver);
-    const closing = vi.fn(() => Promise.reject(new Error("not closed")));
     vi.spyOn(driver, "boot").mockImplementationOnce(
       async (source, settings) => {
         const vm = await boot(source, settings);
-        vi.spyOn(vm, "close").mockImplementation(closing);
+        vm.ignoresKill = true;
         return vm;
       },
     );
     const first = runner.env("a", dataDir).exec("true", undefined, context);
-    await expect.poll(() => closing).toHaveBeenCalled();
+    await expect.poll(() => driver.vms[0]?.kills).toEqual(["SIGTERM"]);
     driver.failSetup = false;
     const waiting = run(runner.env("b", dataDir), "true");
     const vm = driver.vms[0];
@@ -439,17 +447,23 @@ describe("GondolinRunner", () => {
     expect(existsSync(ownerPaths(paths, "agent-1").workDisk)).toBe(true);
   });
 
-  it("refuses calls and a second reset while a reset saves the machine", async () => {
+  it("refuses calls and a second reset while a reset stops the machine", async () => {
     await run(runner.env("agent-1", dataDir), "true");
     let release = () => {};
     const vm = driver.vms[0];
     if (vm === undefined) throw new Error("no VM");
-    vm.checkpointGate = new Promise((resolve) => {
-      release = resolve;
-    });
+    const flush = vi.spyOn(vm, "exec").mockReturnValue(
+      new Promise((resolve) => {
+        release = () => {
+          resolve({ exitCode: 0, stdout: "", stderr: "" });
+        };
+      }),
+    );
 
     const resetting = runner.reset("agent-1", { deleteWork: false });
-    await expect.poll(() => vm.checkpoints).toBe(1);
+    await expect
+      .poll(() => flush)
+      .toHaveBeenCalledWith(SYNC_COMMAND, expect.anything());
     expect(await runner.reset("agent-1", { deleteWork: true })).toBe("busy");
     await expect(run(runner.env("agent-1", dataDir), "true")).rejects.toThrow(
       "it is being reset",
@@ -457,6 +471,7 @@ describe("GondolinRunner", () => {
     release();
 
     expect(await resetting).toBe("reset");
+    expect(vm.checkpoints).toBe(0);
     expect(existsSync(ownerPaths(paths, "agent-1").rootDisk)).toBe(false);
     await run(runner.env("agent-1", dataDir), "true");
     expect(driver.boots).toHaveLength(2);
@@ -491,6 +506,77 @@ describe("GondolinRunner", () => {
       .exec("true", undefined, context);
     expect(fresh.ok ? "" : fresh.error.message).toContain("shutting down");
     expect(driver.boots).toHaveLength(2);
+  });
+
+  it("saves the other machines on close while one hangs and one does not exit", async () => {
+    for (const owner of ["a", "b", "c"])
+      await run(runner.env(owner, dataDir), "true");
+    const [hung, immortal, healthy] = driver.vms;
+    if (!hung || !immortal || !healthy) throw new Error("no VM");
+    hung.hangCommand = SYNC_COMMAND.join(" ");
+    immortal.ignoresKill = true;
+    const logged = vi.spyOn(logger, "error");
+    vi.useFakeTimers({
+      toFake: [
+        "Date",
+        "setTimeout",
+        "clearTimeout",
+        "setInterval",
+        "clearInterval",
+      ],
+    });
+    const closed = runner.close();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(healthy.checkpoints).toBe(1);
+    await vi.advanceTimersByTimeAsync(65_000);
+    await closed;
+    expect(hung.checkpoints).toBe(1);
+    expect(immortal.checkpoints).toBe(0);
+    expect(logged).toHaveBeenCalledWith(
+      { owner: "b", result: "stuck" },
+      "The machine was not saved before the shutdown",
+    );
+  });
+
+  it("waits for free memory and stops an idle machine to get it", async () => {
+    await run(runner.env("a", dataDir), "true");
+    freeMemory.mockImplementation(() =>
+      Promise.resolve(runner.status("a").state === "on" ? 1 : 2 * 1024 ** 3),
+    );
+    const waiting = run(runner.env("b", dataDir), "true");
+    await expect.poll(() => freeMemory).toHaveBeenCalled();
+    expect(runner.status("b").state).toBe("queued");
+    idleOwners.mockResolvedValue(new Set(["a"]));
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.now() + 31_000);
+    await waiting;
+    expect(driver.vms[0]?.checkpoints).toBe(1);
+  });
+
+  it("names short memory when the wait expires, and Stop ends the wait", async () => {
+    await run(runner.env("a", dataDir), "true");
+    freeMemory.mockResolvedValue(1);
+    const expired = await runner
+      .env("b", dataDir)
+      .exec("true", { timeout: 1 }, context);
+    expect(expired.ok ? "" : expired.error.message).toContain(
+      "memory is short",
+    );
+    const controller = new AbortController();
+    const stopped = runner
+      .env("b", dataDir)
+      .exec("true", undefined, withAbortSignal(controller.signal, context));
+    await expect.poll(() => runner.status("b").state).toBe("queued");
+    controller.abort();
+    const result = await stopped;
+    expect(result.ok ? "" : result.error.code).toBe("aborted");
+    expect(driver.boots).toHaveLength(1);
+  });
+
+  it("starts without free memory when no other machine runs", async () => {
+    freeMemory.mockResolvedValue(1);
+    await run(runner.env("a", dataDir), "true");
+    expect(driver.boots).toHaveLength(1);
   });
 
   it("refuses to boot while another process uses the data folder", async () => {
@@ -540,7 +626,7 @@ describe("GondolinRunner", () => {
     if (stuck === undefined || healthy === undefined) throw new Error("no VM");
     healthy.stdout =
       "MemTotal: 2048 kB\nMemAvailable: 1024 kB\ncpu  1 0 0 9 0\n";
-    vi.spyOn(stuck, "exec").mockReturnValue(new Promise(() => {}));
+    const hang = vi.spyOn(stuck, "exec").mockReturnValue(new Promise(() => {}));
 
     void runner.sampleAll();
     await vi.waitFor(() => {
@@ -553,6 +639,7 @@ describe("GondolinRunner", () => {
       expect(runner.status("agent-2").memoryUsedBytes).toBe(1536 * 1024);
     });
     expect(runner.status("agent-1")).toEqual({ state: "on" });
+    hang.mockRestore();
   });
 
   it("rejects an owner that is not a safe folder name", () => {

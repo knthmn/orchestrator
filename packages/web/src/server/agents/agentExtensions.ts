@@ -39,8 +39,11 @@ import {
   ScopeInstructions,
   ScopeUpdateInput,
 } from "@/definitions/scope.defn";
+import { createMachineNoticesExtension } from "@/server/agents/machineNoticesExtension";
+import { createShutdownExtension } from "@/server/agents/shutdownExtension";
 import { createSubagentExtension } from "@/server/agents/subagentExtension";
 import type { Cradle } from "@/server/cradle";
+import type { ResetFailure } from "@/server/machines/Runner";
 import { escapeStampLines } from "@/server/messages/renderMessage";
 import type {
   AgentError,
@@ -77,6 +80,8 @@ import { createTriggersExtension } from "./triggersExtension";
 
 export type AgentExtensions = {
   agent: Extension;
+  machineNotices: Extension;
+  shutdown: Extension;
   skills: Extension;
   skillsManage: Extension;
   skillsAdminister: Extension;
@@ -1111,6 +1116,8 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
   const skills = createSkillsExtensions(deps);
   return {
     agent: agentExtension,
+    machineNotices: createMachineNoticesExtension(deps),
+    shutdown: createShutdownExtension(deps),
     ...skills,
     docs: createDocsExtension(deps),
     manageScope: manageScopeExtension,
@@ -1215,6 +1222,15 @@ function deskFailure(error: DeskSendError): ToolExecutionResult {
   }
 }
 
+const RESET_FAILURES: Record<ResetFailure, string> = {
+  STILL_RUNNING:
+    "The machine was not reset: its old VM has not exited. Its saved disk and /work were kept. Try again later.",
+  TIMED_OUT:
+    "The machine was not reset: it did not stop in time. Its saved disk and /work were kept. Try again in a minute.",
+  SHUTTING_DOWN:
+    "The machine was not reset: the server is shutting down. Its saved disk and /work were kept. Try again after it restarts.",
+};
+
 function agentFailure(error: AgentError): ToolExecutionResult {
   switch (error.type) {
     case "AGENT_NOT_FOUND":
@@ -1239,6 +1255,8 @@ function agentFailure(error: AgentError): ToolExecutionResult {
       return failure(
         "The agent or one of its subagents is working, or its machine is starting or being reset. Try again when it is idle.",
       );
+    case "MACHINE_NOT_RESET":
+      return failure(RESET_FAILURES[error.data.reason]);
     case "AGENT_ARCHIVED":
       return failure("The agent is archived. A person can revive it.");
     case "NOT_ADMINISTRATOR":

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import {
@@ -8,6 +8,7 @@ import {
   type SubmissionId,
   type SubmissionRecord,
 } from "@earendil-works/pi-durable";
+import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { and, eq, sql } from "drizzle-orm";
 import {
   afterAll,
@@ -38,6 +39,7 @@ import {
   DURABLE_SESSION_LOCK_NAMESPACE,
   DurableStorageService,
 } from "@/server/services/DurableStorageService";
+import { shutDownServices } from "@/server/shutdown";
 import {
   chatMessages,
   type FakeEndpoint,
@@ -944,6 +946,119 @@ describe("AgentSessionService", () => {
           readFileSync(join(runner().workFolder("agent-d"), "log.txt"), "utf8"),
         ).toBe("one\ntwo\n");
       });
+    });
+
+    it("stores the result of a tool that ends during shutdown, and runs the next one after the restart", async () => {
+      const { agentExtensions, logger, runner } = getContainer().cradle;
+      const local = runner as TestLocalRunner;
+      const before = newService();
+      const sessionId = await before.create({ owner: "agent-shutdown" });
+      await before.configure(sessionId, {
+        extensions: [
+          CodingTools,
+          agentExtensions.machineNotices,
+          agentExtensions.shutdown,
+        ],
+      });
+      const log = join(local.workFolder("agent-shutdown"), "log.txt");
+      const notice = vi
+        .spyOn(local, "takeNotice")
+        .mockImplementationOnce(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 300));
+          return undefined;
+        });
+      try {
+        const { submissionId } = (
+          await before.send(sessionId, {
+            content:
+              "bash: echo one >> log.txt; sleep 1; echo FINISHED ;; bash: echo two >> log.txt; cat log.txt",
+          })
+        )._unsafeUnwrap();
+        await expect
+          .poll(() => existsSync(log), { timeout: 10_000 })
+          .toBe(true);
+
+        const done = () => Promise.resolve();
+        await shutDownServices({
+          logger,
+          agentSessions: before,
+          attachments: { stop: done },
+          modelQuota: { stop: done },
+          metricsSampler: { stop: done },
+          triggerScheduler: { stop: done },
+          metrics: { stop: done },
+          skills: { flush: done },
+          runner: {
+            stopAdmission: () => {
+              local.stopAdmission();
+            },
+            close: done,
+          },
+        } as unknown as Parameters<typeof shutDownServices>[0]);
+        expect(readFileSync(log, "utf8")).toBe("one\n");
+
+        local.stopping = false;
+        const after = newService();
+        const watch = await watchSession(after, sessionId);
+        await after.resumeInterrupted();
+        const settled = await watch.settled(submissionId);
+
+        expect(settled.status).toBe("done");
+        expect(watch.answers()).toEqual(["Tool: one\ntwo\n"]);
+        const sent = JSON.stringify(endpoint.bodies.at(-1));
+        expect(sent).toContain("FINISHED");
+        expect(sent).not.toContain("interrupted");
+      } finally {
+        local.stopping = false;
+        notice.mockRestore();
+      }
+    });
+
+    it("holds a new tool while the server stops, without waiting for it", async () => {
+      const { agentExtensions, runner } = getContainer().cradle;
+      const local = runner as TestLocalRunner;
+      const service = newService();
+      const sessionId = await service.create({ owner: "agent-held" });
+      await service.configure(sessionId, {
+        extensions: [CodingTools, agentExtensions.shutdown],
+      });
+      const watch = await watchSession(service, sessionId);
+      const ran = join(local.workFolder("agent-held"), "ran.txt");
+      const sleeping = async () => {
+        const rows = await getContainer()
+          .cradle.database.select({ status: durableTaskTable.status })
+          .from(durableTaskTable)
+          .innerJoin(
+            durableSessionTable,
+            eq(durableSessionTable.key, durableTaskTable.sessionKey),
+          )
+          .where(
+            and(
+              eq(durableSessionTable.id, sessionId),
+              eq(durableTaskTable.kind, '"pi.tool"'),
+            ),
+          );
+        return rows.map(({ status }) => status);
+      };
+      local.stopping = true;
+      try {
+        const { submissionId } = (
+          await service.send(sessionId, {
+            content: "bash: echo ran | tee ran.txt",
+          })
+        )._unsafeUnwrap();
+        await expect.poll(sleeping, { timeout: 10_000 }).toEqual(["sleeping"]);
+        expect(existsSync(ran)).toBe(false);
+        const started = Date.now();
+        await service.waitForTools(10_000);
+        expect(Date.now() - started).toBeLessThan(2_000);
+
+        local.stopping = false;
+        await watch.settled(submissionId);
+        expect(watch.answers()).toEqual(["Tool: ran\n"]);
+      } finally {
+        local.stopping = false;
+      }
     });
 
     it("refuses a session another process holds", async () => {

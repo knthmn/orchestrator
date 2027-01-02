@@ -20,7 +20,7 @@ import {
   integrationGrantTable,
   integrationTable,
 } from "@/server/database/integration.schema";
-import { MachineWaitError } from "@/server/machines/MachineCapacity";
+import { MachineWaitError } from "@/server/machines/machineErrors";
 import type { PlaceholderRegistry } from "@/server/machines/placeholders";
 import { Redactor } from "@/server/secrets/Redactor";
 import {

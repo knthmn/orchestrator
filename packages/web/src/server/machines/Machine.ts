@@ -10,11 +10,11 @@ import {
   truncateSync,
 } from "node:fs";
 import { dirname } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
 
 import type { HttpHooks } from "@earendil-works/gondolin";
 import type { Logger } from "pino";
 
+import { TIMED_OUT, within } from "../within.ts";
 import type {
   Accelerator,
   MachineBootSource,
@@ -23,6 +23,7 @@ import type {
   MachineMounts,
   MachineVm,
   SshEndpoint,
+  VmExit,
 } from "./driver.ts";
 import {
   imageDirectory,
@@ -32,13 +33,19 @@ import {
   readSpecialModes,
 } from "./images.ts";
 import type { MachineCapacity } from "./MachineCapacity.ts";
+import { MachineUnavailableError, MachineWaitError } from "./machineErrors.ts";
 import {
   type MachineSample,
   parseSample,
   SAMPLE_COMMAND,
 } from "./machineStats.ts";
 import type { MachinePaths, OwnerPaths } from "./paths.ts";
-import { AGENT_WORK_PATH, isOverlayMount, type SharedMount } from "./Runner.ts";
+import {
+  AGENT_WORK_PATH,
+  isOverlayMount,
+  type ResetResult,
+  type SharedMount,
+} from "./Runner.ts";
 import {
   type MachineSettings,
   readMachineSettings,
@@ -47,7 +54,7 @@ import {
 
 export const MACHINE_DAEMON_PATH = "/usr/local/lib/agent-orchestrator/pi-env";
 const MACHINE_HOSTNAME = "machine";
-const CLOSE_TIMEOUT_MS = 30_000;
+const CLOSE_TIMEOUT_MS = 10_000;
 const SAMPLE_BACKOFF_INTERVALS = 6;
 const SYNC_INTERVAL_MS = 30_000;
 const TRIM_DELAY_MS = 40_000;
@@ -59,7 +66,7 @@ export function loadBalloonScript(arch: keyof typeof INIT_MODULE_SYSCALL) {
   return `if [ ! -d /sys/module/virtio_balloon ]; then gzip -dc "/usr/lib/modules/$(uname -r)/kernel/drivers/virtio/virtio_balloon.ko.gz" | perl -e '${load}'; fi`;
 }
 
-export const SYNC_COMMAND = ["/bin/sh", "-c", "sync"];
+export const SYNC_COMMAND = ["/bin/sh", "-c", "sync; sync"];
 export const TRIM_COMMAND = [
   "/bin/sh",
   "-c",
@@ -71,12 +78,33 @@ export const WORK_DISK_SERIAL = "agent-work";
 
 type WorkDisk = { path: string; format: boolean };
 
-export class MachineUnavailableError extends Error {
-  constructor(message: string, options?: ErrorOptions) {
-    super(`The machine is unavailable: ${message}`, options);
-    this.name = "MachineUnavailableError";
-  }
+const DEATH_CONSEQUENCES =
+  "Background processes ended, and changes from about the last 30 seconds can be lost.";
+
+function deathNotice(outOfMemory: boolean): string {
+  return outOfMemory
+    ? `The machine was killed because memory ran out. A command that was running may have partly run. ${DEATH_CONSEQUENCES}`
+    : `The machine stopped unexpectedly. A command that was running may have partly run. ${DEATH_CONSEQUENCES}`;
 }
+
+const SAVE_FAILED_NOTICE =
+  "The machine's disk could not be saved. Changes outside /work since its last save are lost, including installed software. /work is kept.";
+
+type Notice = { text: Promise<string>; due: boolean };
+
+type EndPlan = { save: boolean; flushMs: number; limitMs: number };
+type EndResult = "saved" | "discarded" | "failed" | "stuck";
+
+const SAVE: EndPlan = { save: true, flushMs: 30_000, limitMs: 120_000 };
+const SAVE_AT_SHUTDOWN: EndPlan = { ...SAVE, limitMs: 50_000 };
+const DISCARD: EndPlan = { save: false, flushMs: 10_000, limitMs: 28_000 };
+const RESET_TIMEOUT_MS = 29_000;
+const BOOT_TIMEOUT_MS = 180_000;
+const TERMINATE_MS = 3_000;
+const KILL_MS = 10_000;
+const DISPOSE_MS = 5_000;
+const EXIT_POLL_MS = 100;
+const LOSS_DETECTION_MS = 1_000;
 
 export type MachineDeps = {
   owner: string;
@@ -99,13 +127,21 @@ type Running = {
   vm: MachineVm;
   ssh: SshEndpoint;
   idleStopMs: number;
+  lost: PromiseWithResolvers<Notice>;
+};
+
+type Boot = {
+  signal: AbortSignal;
+  vm?: MachineVm;
+  outOfMemory?: Promise<boolean>;
 };
 
 type State =
   | { kind: "stopped" }
-  | { kind: "booting"; promise: Promise<Running> }
+  | { kind: "booting"; promise: Promise<Running>; abort: () => void }
   | { kind: "running"; running: Running }
-  | { kind: "stopping"; promise: Promise<void> }
+  | { kind: "stopping"; promise: Promise<EndResult>; abort: () => void }
+  | { kind: "stuck"; vm: MachineVm; save: boolean }
   | { kind: "closed" };
 
 export class Machine {
@@ -117,10 +153,12 @@ export class Machine {
   #trimTimer: ReturnType<typeof setTimeout> | undefined;
   #syncTimer: ReturnType<typeof setInterval> | undefined;
   #closing: Promise<void> | undefined;
-  #activityChanged: (() => void) | undefined;
+  readonly #idleWaiters = new Set<() => void>();
   #sampling: Promise<unknown> | undefined;
   #sampleAfter = 0;
   readonly #stopListeners = new Set<() => void>();
+  readonly #notices = new Set<Notice>();
+  #resetting = false;
 
   constructor(private readonly deps: MachineDeps) {}
 
@@ -132,6 +170,13 @@ export class Machine {
     signal?: AbortSignal,
     timeoutMs?: number,
   ): Promise<SshEndpoint> {
+    if (this.#resetting) {
+      return Promise.reject(
+        new MachineUnavailableError(
+          "it is being reset. Try again in a moment.",
+        ),
+      );
+    }
     return (
       this.deps.capacity?.acquire(this, signal, timeoutMs) ??
       this.ensureRunning()
@@ -161,7 +206,38 @@ export class Machine {
   }
 
   public reclaim(): void {
-    if (this.idleSince !== undefined) void this.#stop();
+    if (this.idleSince !== undefined) void this.#save();
+  }
+
+  public get stuck(): MachineWaitError | undefined {
+    this.#forgetExitedVm();
+    return this.#state.kind === "stuck"
+      ? new MachineWaitError(
+          "its old VM has not exited yet. The call did not run. Try again later.",
+        )
+      : undefined;
+  }
+
+  public loss(): (signal?: AbortSignal) => Promise<string | undefined> {
+    for (const notice of this.#notices) notice.due = true;
+    const lost =
+      this.#state.kind === "running"
+        ? this.#state.running.lost.promise
+        : undefined;
+    return async (signal) => {
+      if (lost === undefined) return undefined;
+      const notice = await within(LOSS_DETECTION_MS, lost, signal);
+      if (notice === TIMED_OUT) return undefined;
+      this.#notices.delete(notice);
+      return notice.text;
+    };
+  }
+
+  public async takeNotice(): Promise<string | undefined> {
+    const due = [...this.#notices].filter((notice) => notice.due);
+    for (const notice of due) this.#notices.delete(notice);
+    const texts = await Promise.all(due.map((notice) => notice.text));
+    return texts.length === 0 ? undefined : texts.join(" ");
   }
 
   public get busy(): boolean {
@@ -186,12 +262,21 @@ export class Machine {
         case "stopping":
           await state.promise;
           continue;
+        case "stuck":
+          throw this.stuck ?? new MachineUnavailableError("try again");
         case "stopped": {
           if (this.#closing !== undefined) {
             throw new MachineUnavailableError("the server is shutting down");
           }
-          const promise = this.#boot(settings);
-          this.#state = { kind: "booting", promise };
+          const controller = new AbortController();
+          const promise = this.#boot(settings, controller);
+          this.#state = {
+            kind: "booting",
+            promise,
+            abort: () => {
+              controller.abort();
+            },
+          };
           promise.then(
             (running) => {
               if (this.#state.kind === "booting") {
@@ -270,7 +355,7 @@ export class Machine {
       released = true;
       this.#active--;
       this.#lastUse = Date.now();
-      this.#activityChanged?.();
+      if (this.#active === 0) for (const finish of this.#idleWaiters) finish();
       this.#scheduleIdleStop();
       this.#scheduleTrim();
     };
@@ -283,44 +368,93 @@ export class Machine {
   }
 
   async #close() {
-    this.#cancelIdleStop();
-    this.#cancelTrim();
-    this.#stopSync();
-    await this.#waitForIdle(this.deps.closeTimeoutMs ?? CLOSE_TIMEOUT_MS);
-    for (;;) {
-      const state = this.#state;
-      if (state.kind === "booting") {
-        await state.promise.catch(() => undefined);
-      } else if (state.kind === "stopping") {
-        await state.promise;
-      } else if (state.kind === "running") {
-        await this.#stop();
-      } else {
-        break;
-      }
+    const result = await this.#stop(SAVE_AT_SHUTDOWN);
+    if (result === "failed" || result === "stuck") {
+      this.deps.logger.error(
+        { owner: this.deps.owner, result },
+        "The machine was not saved before the shutdown",
+      );
     }
     this.#state = { kind: "closed" };
   }
 
-  async #waitForIdle(timeoutMs: number) {
-    if (this.#active === 0) return;
-    await new Promise<void>((resolve) => {
-      const timer = setTimeout(() => {
-        this.deps.logger.warn(
-          { owner: this.deps.owner, active: this.#active },
-          "Saving a machine with calls still running",
-        );
-        finish();
-      }, timeoutMs);
-      const finish = () => {
-        clearTimeout(timer);
-        this.#activityChanged = undefined;
-        resolve();
-      };
-      this.#activityChanged = () => {
-        if (this.#active === 0) finish();
-      };
-    });
+  public async stop(): Promise<void> {
+    this.deps.capacity?.cancel(this);
+    await this.#stop(SAVE);
+  }
+
+  async #stop(plan: EndPlan): Promise<EndResult | undefined> {
+    this.#cancelIdleStop();
+    this.#cancelTrim();
+    const graceMs = this.deps.closeTimeoutMs ?? CLOSE_TIMEOUT_MS;
+    const graceEnds = Date.now() + graceMs;
+    if (!(await this.#waitForIdle(graceMs))) {
+      this.deps.logger.warn(
+        { owner: this.deps.owner, active: this.#active },
+        "Saving a machine with calls still running",
+      );
+    }
+    this.#forgetExitedVm();
+    if (this.#state.kind === "booting") {
+      const { promise, abort } = this.#state;
+      const booted = promise.catch(() => undefined);
+      const waited = await within(graceEnds - Date.now(), booted);
+      if (waited === TIMED_OUT) {
+        abort();
+        await booted;
+      }
+    }
+    const state = this.#state;
+    if (state.kind === "running") return this.#save(plan);
+    if (state.kind === "stuck") return "stuck";
+    if (state.kind !== "stopping") return undefined;
+    const ended = await within(plan.limitMs, state.promise);
+    if (ended !== TIMED_OUT) return ended;
+    state.abort();
+    return "failed";
+  }
+
+  public async reset(removeDisks: () => Promise<void>): Promise<ResetResult> {
+    if (this.#resetting || this.busy) return "busy";
+    if (this.closing) return { failed: "SHUTTING_DOWN" };
+    this.#resetting = true;
+    try {
+      const ended = await within(RESET_TIMEOUT_MS, this.#discard());
+      if (ended === TIMED_OUT) return { failed: "TIMED_OUT" };
+      if (ended === "stuck") return { failed: "STILL_RUNNING" };
+      await removeDisks();
+      this.#notices.clear();
+      return "reset";
+    } finally {
+      this.#resetting = false;
+    }
+  }
+
+  async #discard(): Promise<EndResult | undefined> {
+    const state = this.#state;
+    if (state.kind === "running") return this.#end(state.running.vm, DISCARD);
+    if (state.kind === "stuck") return this.#end(state.vm, DISCARD);
+    if (state.kind !== "stopping") return undefined;
+    const timer = setTimeout(state.abort, DISCARD.flushMs);
+    try {
+      return await state.promise;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async #waitForIdle(timeoutMs: number): Promise<boolean> {
+    if (this.#active === 0) return true;
+    const idle = Promise.withResolvers<undefined>();
+    const finish = () => {
+      idle.resolve(undefined);
+    };
+    this.#idleWaiters.add(finish);
+    try {
+      return (await within(timeoutMs, idle.promise)) !== TIMED_OUT;
+    } finally {
+      this.#idleWaiters.delete(finish);
+    }
   }
 
   #scheduleIdleStop() {
@@ -336,7 +470,7 @@ export class Machine {
     this.#idleTimer = setTimeout(() => {
       this.#idleTimer = undefined;
       if (this.#active === 0 && this.#state.kind === "running") {
-        void this.#stop();
+        void this.#save();
       }
     }, state.running.idleStopMs);
   }
@@ -414,15 +548,35 @@ export class Machine {
 
   #forgetExitedVm() {
     const state = this.#state;
-    if (state.kind !== "running" || state.running.vm.isRunning()) return;
-    void this.#save(state.running.vm, {
-      saved: {
-        level: "warn",
-        message: "A machine exited unexpectedly; saved its disk",
-      },
-      failed:
-        "A machine exited unexpectedly; changes since its last save are lost",
+    if (state.kind === "running" && !state.running.vm.isRunning())
+      this.#died(state.running, Promise.resolve(false));
+    if (state.kind === "stuck" && !state.vm.isRunning())
+      void this.#end(state.vm, { ...SAVE, save: state.save });
+  }
+
+  #exited(vm: MachineVm, { outOfMemory }: VmExit) {
+    const state = this.#state;
+    if (state.kind === "running" && state.running.vm === vm)
+      this.#died(state.running, outOfMemory);
+    else if (state.kind === "stuck" && state.vm === vm) this.#forgetExitedVm();
+  }
+
+  #died({ vm, lost }: Running, outOfMemory: Promise<boolean>) {
+    const notice = this.#notify(outOfMemory.then(deathNotice));
+    lost.resolve(notice);
+    void outOfMemory.then((killed) => {
+      this.deps.logger.warn(
+        { owner: this.deps.owner, outOfMemory: killed },
+        "A machine exited unexpectedly",
+      );
     });
+    void this.#end(vm, SAVE);
+  }
+
+  #notify(text: Promise<string>): Notice {
+    const notice = { text, due: false };
+    this.#notices.add(notice);
+    return notice;
   }
 
   #notifyStop() {
@@ -438,72 +592,165 @@ export class Machine {
     }
   }
 
-  #stop(): Promise<void> {
+  async #save(plan = SAVE): Promise<EndResult | undefined> {
     const state = this.#state;
-    if (state.kind !== "running") return Promise.resolve();
-    return this.#save(state.running.vm, {
-      saved: { level: "info", message: "Saved and stopped a machine" },
-      failed: "Could not save a machine; changes since its last save are lost",
-    });
+    return state.kind === "running"
+      ? this.#end(state.running.vm, plan)
+      : undefined;
   }
 
-  #save(
-    vm: MachineVm,
-    messages: {
-      saved: { level: "info" | "warn"; message: string };
-      failed: string;
-    },
-  ): Promise<void> {
-    const { owner, ownerPaths } = this.deps;
+  #end(vm: MachineVm, plan: EndPlan): Promise<EndResult> {
     this.#cancelIdleStop();
     this.#cancelTrim();
     this.#stopSync();
     this.#notifyStop();
-    const started = Date.now();
-    const stopping = vm
-      .checkpoint(ownerPaths.rootDisk)
-      .then(() => {
-        this.deps.logger[messages.saved.level](
-          {
-            owner,
-            durationMs: Date.now() - started,
-            bytes: statSync(ownerPaths.rootDisk).size,
-          },
-          messages.saved.message,
-        );
-      })
-      .catch(async (error: unknown) => {
-        this.deps.logger.error({ err: error, owner }, messages.failed);
-        await vm.close().catch(() => undefined);
-      });
-    const promise = stopping
-      .then(() => this.#confirmExit(vm))
-      .then(() => {
-        if (
-          this.#state.kind === "stopping" &&
-          this.#state.promise === promise
-        ) {
+    const save = this.#state.kind === "stuck" ? this.#state.save : true;
+    const controller = new AbortController();
+    const promise = this.#endVm(vm, plan, controller.signal).then((result) => {
+      if (this.#state.kind === "stopping" && this.#state.promise === promise) {
+        if (result === "stuck") {
+          this.#state = { kind: "stuck", vm, save };
+        } else {
           this.#state = { kind: "stopped" };
           this.deps.capacity?.release(this);
         }
-      });
-    this.#state = { kind: "stopping", promise };
+      }
+      return result;
+    });
+    this.#state = {
+      kind: "stopping",
+      promise,
+      abort: () => {
+        controller.abort();
+      },
+    };
     return promise;
   }
 
-  async #confirmExit(vm: MachineVm) {
-    while (vm.isRunning()) await delay(250);
+  async #endVm(
+    vm: MachineVm,
+    plan: EndPlan,
+    aborted: AbortSignal,
+  ): Promise<EndResult> {
+    const { logger, owner, ownerPaths } = this.deps;
+    const started = Date.now();
+    if (vm.isRunning()) {
+      await this.#flush(vm, plan.flushMs, aborted);
+      if (!(await this.#terminate(vm))) return "stuck";
+    }
+    if (!plan.save || aborted.aborted) {
+      await this.#dispose(vm);
+      return "discarded";
+    }
+    const expired = new AbortController();
+    try {
+      const saved = await within(
+        plan.limitMs - (Date.now() - started),
+        vm.checkpoint(
+          ownerPaths.rootDisk,
+          AbortSignal.any([aborted, expired.signal]),
+        ),
+        aborted,
+      );
+      if (saved === TIMED_OUT) throw new Error("The save took too long");
+      // Logs the agent ID, the duration and the disk size, no user data.
+      // bearer:disable javascript_lang_logger_leak
+      logger.info(
+        {
+          owner,
+          durationMs: Date.now() - started,
+          bytes: statSync(ownerPaths.rootDisk).size,
+        },
+        "Saved and stopped a machine",
+      );
+      return "saved";
+    } catch (error) {
+      expired.abort();
+      await this.#dispose(vm);
+      if (aborted.aborted) return "discarded";
+      // Logs the agent ID and the save error, which can include host paths and qemu-img output, no user data.
+      // bearer:disable javascript_lang_logger_leak
+      logger.error(
+        { err: error, owner },
+        "Could not save a machine; changes since its last save are lost",
+      );
+      this.#notify(Promise.resolve(SAVE_FAILED_NOTICE));
+      return "failed";
+    }
   }
 
-  async #boot(settings?: MachineSettings): Promise<Running> {
+  async #flush(vm: MachineVm, timeoutMs: number, aborted: AbortSignal) {
+    const controller = new AbortController();
+    const flushed = await within(
+      timeoutMs,
+      vm
+        .exec(SYNC_COMMAND, { signal: controller.signal })
+        .then(({ exitCode }) => exitCode === 0)
+        .catch(() => false),
+      aborted,
+    );
+    controller.abort();
+    if (flushed !== true) {
+      this.deps.logger.warn(
+        { owner: this.deps.owner },
+        "A machine did not flush its files before it was stopped",
+      );
+    }
+  }
+
+  async #terminate(vm: MachineVm): Promise<boolean> {
+    vm.kill("SIGTERM");
+    if (await exits(vm, TERMINATE_MS)) return true;
+    vm.kill("SIGKILL");
+    if (await exits(vm, KILL_MS)) return true;
+    this.deps.logger.error(
+      { owner: this.deps.owner },
+      "The VM of a machine does not exit",
+    );
+    return false;
+  }
+
+  async #dispose(vm: MachineVm) {
+    await within(
+      DISPOSE_MS,
+      vm.close().catch(() => undefined),
+    );
+  }
+
+  async #boot(
+    settings: MachineSettings | undefined,
+    controller: AbortController,
+  ): Promise<Running> {
+    const boot: Boot = { signal: controller.signal };
     try {
-      return await this.#start(settings);
+      const running = await within(
+        BOOT_TIMEOUT_MS,
+        this.#start(settings, boot, () => {
+          controller.abort();
+        }),
+        controller.signal,
+      );
+      if (running === TIMED_OUT) throw new Error("The start was stopped");
+      return running;
     } catch (error) {
+      controller.abort();
+      const { vm } = boot;
+      if (vm !== undefined) {
+        if (vm.isRunning() && !(await this.#terminate(vm)))
+          this.#state = { kind: "stuck", vm, save: false };
+        else await this.#dispose(vm);
+      }
       if (error instanceof MachineUnavailableError) throw error;
       this.deps.logger.error(
         { err: error, owner: this.deps.owner },
         "Could not start a machine",
       );
+      if (await boot.outOfMemory) {
+        throw new MachineWaitError(
+          "it was killed during its start because memory ran out. The call did not run. Try again later.",
+          { cause: error },
+        );
+      }
       throw new MachineUnavailableError(
         "it failed to start. The server log has the details.",
         { cause: error },
@@ -511,7 +758,11 @@ export class Machine {
     }
   }
 
-  async #start(snapshot?: MachineSettings): Promise<Running> {
+  async #start(
+    snapshot: MachineSettings | undefined,
+    boot: Boot,
+    abort: () => void,
+  ): Promise<Running> {
     const { owner, ownerPaths } = this.deps;
     const settings = snapshot ?? this.readSettings();
     const accelerator = this.deps.accelerator();
@@ -542,24 +793,30 @@ export class Machine {
         ? {}
         : { httpHooks: this.deps.httpHooks() }),
     });
-    try {
-      await this.#prepare(vm, source);
-      await this.#mountWorkDisk(vm, workDisk);
-      const ssh = await vm.enableSsh();
-      this.deps.logger.info(
-        { owner, source: source.kind, durationMs: Date.now() - started },
-        "Started a machine",
-      );
-      return {
-        vm,
-        ssh,
-        idleStopMs: settings.idleStopMinutes * 60_000,
-      };
-    } catch (error) {
-      await vm.close().catch(() => undefined);
-      await this.#confirmExit(vm);
-      throw error;
+    if (boot.signal.aborted) {
+      await this.#dispose(vm);
+      throw new Error("The start was stopped");
     }
+    boot.vm = vm;
+    vm.onExit((exit) => {
+      boot.outOfMemory = exit.outOfMemory;
+      abort();
+      this.#exited(vm, exit);
+    });
+    await this.#prepare(vm, source);
+    await this.#mountWorkDisk(vm, workDisk);
+    await checkedExec(vm, SYNC_COMMAND);
+    const ssh = await vm.enableSsh();
+    this.deps.logger.info(
+      { owner, source: source.kind, durationMs: Date.now() - started },
+      "Started a machine",
+    );
+    return {
+      vm,
+      ssh,
+      idleStopMs: settings.idleStopMinutes * 60_000,
+      lost: Promise.withResolvers<Notice>(),
+    };
   }
 
   public readSettings() {
@@ -681,6 +938,15 @@ export class Machine {
     await vm.writeFile(MACHINE_DAEMON_PATH, readFileSync(this.deps.daemonFile));
     await checkedExec(vm, ["chmod", "755", MACHINE_DAEMON_PATH]);
   }
+}
+
+async function exits(vm: MachineVm, timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (vm.isRunning()) {
+    if (Date.now() >= deadline) return false;
+    await new Promise((resolve) => setTimeout(resolve, EXIT_POLL_MS));
+  }
+  return true;
 }
 
 export function workDiskScript(format: boolean): string {

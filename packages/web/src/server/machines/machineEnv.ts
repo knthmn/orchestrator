@@ -12,8 +12,9 @@ import type { Logger } from "pino";
 
 import type { SshEndpoint } from "./driver.ts";
 import { MACHINE_DAEMON_PATH, type Machine } from "./Machine.ts";
+import { MachineLostError } from "./machineErrors.ts";
 
-type MachineControl = Pick<Machine, "acquire" | "hold" | "onStop">;
+type MachineControl = Pick<Machine, "acquire" | "hold" | "loss" | "onStop">;
 
 export type DaemonCommand = (ssh: SshEndpoint) => readonly string[];
 
@@ -82,6 +83,7 @@ export function machineEnv(
         const release = machine.hold();
         try {
           const context = args.at(-1) as Context;
+          let loss: ReturnType<MachineControl["loss"]>;
           try {
             const options =
               property === "exec"
@@ -105,21 +107,25 @@ export function machineEnv(
               args[1] = { ...options, timeout: remaining };
             }
             context.abortSignal?.throwIfAborted();
+            loss = machine.loss();
             if (env?.connection !== ready)
               env = new RemoteExecutionEnv({ connection: ready, id, cwd });
           } catch (error) {
-            const cause = toError(error);
-            const code = context.abortSignal?.aborted ? "aborted" : "unknown";
-            return err(
-              property === "exec"
-                ? new ExecutionError(code, cause.message, cause)
-                : new FileError(code, cause.message, undefined, cause),
+            return failed(
+              property,
+              context.abortSignal?.aborted ? "aborted" : "unknown",
+              toError(error),
             );
           }
           const method = Reflect.get(env, property) as (
             ...methodArgs: unknown[]
           ) => unknown;
-          return await method.apply(env, args);
+          const result = await method.apply(env, args);
+          if (!endedUnexpectedly(result)) return result;
+          const reason = await loss(context.abortSignal);
+          return reason === undefined
+            ? result
+            : failed(property, "unknown", new MachineLostError(reason));
         } finally {
           release();
         }
@@ -139,6 +145,27 @@ export function machineEnv(
       );
     },
   });
+}
+
+function failed(
+  property: string | symbol,
+  code: "aborted" | "unknown",
+  cause: Error,
+) {
+  return err(
+    property === "exec"
+      ? new ExecutionError(code, cause.message, cause)
+      : new FileError(code, cause.message, undefined, cause),
+  );
+}
+
+function endedUnexpectedly(result: unknown): boolean {
+  if (typeof result !== "object" || result === null) return false;
+  const { ok, error } = result as {
+    ok?: unknown;
+    error?: { code?: unknown };
+  };
+  return ok === false && error?.code === "unknown";
 }
 
 function sshDaemonCommand(ssh: SshEndpoint): readonly string[] {
