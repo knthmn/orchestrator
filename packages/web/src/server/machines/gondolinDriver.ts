@@ -94,20 +94,28 @@ export function createGondolinDriver(paths: MachinePaths): MachineDriver {
   };
 }
 
+export async function killedForMemory(
+  exit: { signal: NodeJS.Signals | null; requested: boolean },
+  killsBefore: number | undefined,
+  readKills = readOutOfMemoryKills,
+): Promise<boolean> {
+  if (exit.signal !== "SIGKILL" || exit.requested) return false;
+  const kills = await readKills();
+  return (
+    kills !== undefined && killsBefore !== undefined && kills > killsBefore
+  );
+}
+
 function wrapVm(vm: Vm, killsBefore: number | undefined): MachineVm {
   let killed = false;
   let exited = false;
   const exitListeners: ((exit: VmExit) => void)[] = [];
-  const diedOfMemory = async () => {
-    const kills = await readOutOfMemoryKills();
-    return (
-      kills !== undefined && killsBefore !== undefined && kills > killsBefore
-    );
-  };
-  vm.onExit(({ signal }) => {
+  vm.onExit(({ signal, requested }) => {
     exited = true;
-    const outOfMemory =
-      signal === "SIGKILL" && !killed ? diedOfMemory() : Promise.resolve(false);
+    const outOfMemory = killedForMemory(
+      { signal, requested: killed || requested === true },
+      killsBefore,
+    );
     for (const listener of exitListeners) listener({ outOfMemory });
   });
   let closeSsh: (() => Promise<void>) | undefined;

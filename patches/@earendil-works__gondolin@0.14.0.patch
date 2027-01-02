@@ -101,7 +101,7 @@ index ab229826e7ef91b8d4fb326bf98747aa4dd5d77a..f967ed354fe6a4d0c9fd79745a2f6f4b
      if (exitHandler)
          child.off("exit", exitHandler);
 diff --git a/dist/src/sandbox/controller.js b/dist/src/sandbox/controller.js
-index ef338eba792077892e221d2925acd2aa45162bd0..00c1e6f6f202106d4f430e5f26c6191f57c122e8 100644
+index ef338eba792077892e221d2925acd2aa45162bd0..afae1c5b115e36c0892c27051f008e92abf77a25 100644
 --- a/dist/src/sandbox/controller.js
 +++ b/dist/src/sandbox/controller.js
 @@ -120,6 +120,8 @@ function defaultQmpSocketPath(config) {
@@ -146,6 +146,15 @@ index ef338eba792077892e221d2925acd2aa45162bd0..00c1e6f6f202106d4f430e5f26c6191f
              this.cancelIdlePause();
              this.qmpGeneration += 1;
              this.cleanupQmpSocket();
+@@ -200,7 +206,7 @@ export class SandboxController extends EventEmitter {
+             this.pauseInProgress = false;
+             this.child = null;
+             this.setState("stopped");
+-            this.emit("exit", { code, signal });
++            this.emit("exit", { code, signal, requested: this.manualStop });
+             if (this.manualStop) {
+                 this.manualStop = false;
+                 return;
 @@ -476,6 +482,7 @@ function buildQemuArgs(config) {
      const netDev = useMmio ? "virtio-net-device" : "virtio-net-pci";
      args.push("-object", "rng-random,filename=/dev/urandom,id=rng0");
@@ -155,10 +164,10 @@ index ef338eba792077892e221d2925acd2aa45162bd0..00c1e6f6f202106d4f430e5f26c6191f
      args.push("-chardev", `socket,id=virtiofs0,path=${config.virtioFsSocketPath},server=off`);
      args.push("-chardev", `socket,id=virtiossh0,path=${config.virtioSshSocketPath},server=off`);
 diff --git a/dist/src/vm/core.d.ts b/dist/src/vm/core.d.ts
-index ac2be4738e9613ccb24457c3a3fa873d2d3e2019..66e03770712af2464ae4e365bf06f729b3750fce 100644
+index ac2be4738e9613ccb24457c3a3fa873d2d3e2019..f92d15b2c7fed8c9047f8dd8274668333b6b2ac0 100644
 --- a/dist/src/vm/core.d.ts
 +++ b/dist/src/vm/core.d.ts
-@@ -128,6 +128,11 @@ export declare class VM {
+@@ -128,6 +128,13 @@ export declare class VM {
       * Return the host PID of the active VM runner process, or null when no runner is active.
       */
      getHostPid(): number | null;
@@ -166,11 +175,13 @@ index ac2be4738e9613ccb24457c3a3fa873d2d3e2019..66e03770712af2464ae4e365bf06f729
 +    onExit(listener: (exit: {
 +        code: number | null;
 +        signal: NodeJS.Signals | null;
++        /** Whether `close()` ended the process */
++        requested?: boolean;
 +    }) => void): void;
      /**
       * Execute a command in the sandbox.
       *
-@@ -252,7 +257,9 @@ export declare class VM {
+@@ -252,7 +259,9 @@ export declare class VM {
       * The checkpoint metadata is stored as a JSON trailer appended to the qcow2
       * file so the checkpoint is a single file.
       */

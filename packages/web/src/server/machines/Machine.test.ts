@@ -574,13 +574,13 @@ describe("Machine", () => {
     expect(await loss()).toContain("killed because memory ran out");
     release();
     await machine.ensureRunning();
-    machine.hold()();
+    machine.loss();
     expect(await machine.takeNotice()).toBeUndefined();
 
     driver.vms[1]?.exit();
     await machine.ensureRunning();
     expect(await machine.takeNotice()).toBeUndefined();
-    machine.hold()();
+    machine.loss();
     expect(await machine.takeNotice()).toContain("stopped unexpectedly");
     expect(await machine.takeNotice()).toBeUndefined();
   });
@@ -594,12 +594,15 @@ describe("Machine", () => {
     const second = driver.vms[1];
     if (second === undefined) throw new Error("No VM");
     second.checkpoint = () => Promise.reject(new Error("disk full"));
-    await machine.stop();
+    const release = machine.hold();
+    const stopped = machine.stop();
+    release();
+    await stopped;
     await machine.ensureRunning();
 
     expect(driver.boots[2]?.source.kind).toBe("checkpoint");
-    machine.hold()();
-    expect(await machine.takeNotice()).toBeDefined();
+    machine.loss();
+    expect(await machine.takeNotice()).toContain("could not be saved");
   });
 
   it("kills an unresponsive VM after the flush limit and saves its disk", async () => {

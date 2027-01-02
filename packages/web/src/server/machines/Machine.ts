@@ -154,7 +154,7 @@ export class Machine {
   #trimTimer: ReturnType<typeof setTimeout> | undefined;
   #syncTimer: ReturnType<typeof setInterval> | undefined;
   #closing: Promise<void> | undefined;
-  #activityChanged: (() => void) | undefined;
+  readonly #idleWaiters = new Set<() => void>();
   #sampling: Promise<unknown> | undefined;
   #sampleAfter = 0;
   readonly #stopListeners = new Set<() => void>();
@@ -220,6 +220,7 @@ export class Machine {
   }
 
   public loss(): (signal?: AbortSignal) => Promise<string | undefined> {
+    for (const notice of this.#notices) notice.due = true;
     const lost =
       this.#state.kind === "running"
         ? this.#state.running.lost.promise
@@ -347,7 +348,6 @@ export class Machine {
   public hold(): () => void {
     this.#forgetExitedVm();
     this.#active++;
-    for (const notice of this.#notices) notice.due = true;
     this.#cancelIdleStop();
     this.#cancelTrim();
     let released = false;
@@ -356,7 +356,7 @@ export class Machine {
       released = true;
       this.#active--;
       this.#lastUse = Date.now();
-      this.#activityChanged?.();
+      if (this.#active === 0) for (const finish of this.#idleWaiters) finish();
       this.#scheduleIdleStop();
       this.#scheduleTrim();
     };
@@ -389,7 +389,12 @@ export class Machine {
     this.#cancelTrim();
     const graceMs = this.deps.closeTimeoutMs ?? CLOSE_TIMEOUT_MS;
     const graceEnds = Date.now() + graceMs;
-    await this.#waitForIdle(graceMs);
+    if (!(await this.waitForIdle(graceMs))) {
+      this.deps.logger.warn(
+        { owner: this.deps.owner, active: this.#active },
+        "Saving a machine with calls still running",
+      );
+    }
     this.#forgetExitedVm();
     if (this.#state.kind === "booting") {
       const { promise, abort } = this.#state;
@@ -439,25 +444,18 @@ export class Machine {
     }
   }
 
-  async #waitForIdle(timeoutMs: number) {
-    if (this.#active === 0) return;
-    await new Promise<void>((resolve) => {
-      const timer = setTimeout(() => {
-        this.deps.logger.warn(
-          { owner: this.deps.owner, active: this.#active },
-          "Saving a machine with calls still running",
-        );
-        finish();
-      }, timeoutMs);
-      const finish = () => {
-        clearTimeout(timer);
-        this.#activityChanged = undefined;
-        resolve();
-      };
-      this.#activityChanged = () => {
-        if (this.#active === 0) finish();
-      };
-    });
+  public async waitForIdle(timeoutMs: number): Promise<boolean> {
+    if (this.#active === 0) return true;
+    const idle = Promise.withResolvers<undefined>();
+    const finish = () => {
+      idle.resolve(undefined);
+    };
+    this.#idleWaiters.add(finish);
+    try {
+      return (await within(timeoutMs, idle.promise)) !== TIMED_OUT;
+    } finally {
+      this.#idleWaiters.delete(finish);
+    }
   }
 
   #scheduleIdleStop() {

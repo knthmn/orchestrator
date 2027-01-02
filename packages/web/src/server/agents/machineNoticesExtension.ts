@@ -23,9 +23,9 @@ export function createMachineNoticesExtension(
           if (notice === undefined) return undefined;
           return {
             ...result,
-            output: [
-              { type: "text", text: `${notice}\n\n` },
-              ...(result.output ?? []),
+            diagnostics: [
+              ...(result.diagnostics ?? []),
+              { severity: "warn", code: "machine_notice", message: notice },
             ],
           };
         },

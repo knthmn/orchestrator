@@ -1,9 +1,6 @@
 import { posix } from "node:path";
 
-import {
-  BACKGROUND_CONTEXT,
-  type Context,
-} from "@earendil-works/chord/context";
+import { type Context } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { err, ok, type Result } from "neverthrow";
 
@@ -15,6 +12,7 @@ import {
 import { mintGithubCommandToken } from "@/server/integrations/githubApp";
 import { machineFailure } from "@/server/machines/machineErrors";
 import type { PlaceholderGrant } from "@/server/machines/placeholders";
+import { removeCommandHome } from "@/server/services/commandHome";
 import type { IntegrationRow } from "@/server/services/IntegrationService";
 import { callTool } from "@/server/triggers/handlerSandbox";
 import { publicFetch } from "@/server/triggers/hosts";
@@ -269,6 +267,7 @@ export async function runIntegrationCommand(
       return denied(
         machineFailure(home.error) ?? "Could not isolate client configuration.",
       );
+    let failure: Error | undefined;
     try {
       const unchanged = async () => {
         const now = await current(connection.id);
@@ -374,7 +373,8 @@ export async function runIntegrationCommand(
         audit(
           result.ok && result.value.exitCode === 0 ? "succeeded" : "failed",
         );
-        const reason = result.ok ? undefined : machineFailure(result.error);
+        if (!result.ok) failure = result.error;
+        const reason = failure && machineFailure(failure);
         if (reason !== undefined) return err(reason);
         if (!result.ok && kind !== "notion" && result.error.code === "timeout")
           return err(
@@ -401,11 +401,7 @@ export async function runIntegrationCommand(
         issued.release();
       }
     } finally {
-      await env.remove(
-        home.value,
-        { recursive: true, force: true },
-        BACKGROUND_CONTEXT,
-      );
+      await removeCommandHome(env, home.value, failure);
     }
   } catch {
     audit("failed");

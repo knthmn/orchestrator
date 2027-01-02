@@ -104,7 +104,7 @@ export function ResetMachineDialog({
               </Trans>
             ) : failure === "STILL_RUNNING" ? (
               <Trans>
-                The machine was not reset because its old VM has not exited. Its
+                The machine was not reset because it is still stopping. Its
                 saved disk and /work were kept. Try again later.
               </Trans>
             ) : failure === "TIMED_OUT" ? (

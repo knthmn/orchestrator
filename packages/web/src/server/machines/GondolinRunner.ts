@@ -205,6 +205,14 @@ export class GondolinRunner implements Runner {
     this.#capacity.close();
   }
 
+  public async waitForIdle(timeoutMs: number): Promise<void> {
+    await Promise.all(
+      [...this.#machines.values()].map(({ machine }) =>
+        machine.waitForIdle(timeoutMs),
+      ),
+    );
+  }
+
   public close(): Promise<void> {
     this.stopAdmission();
     if (this.#sampler !== undefined) {

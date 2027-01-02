@@ -167,7 +167,7 @@ overrides:
   vitest@*: 5.0.3
 
 patchedDependencies:
-  '@earendil-works/gondolin@0.14.0': f36aabfa1b91e7ed45e55c5528aa98fda1f899804ad9ee62a84bc8c300d05385
+  '@earendil-works/gondolin@0.14.0': a1e5b70e209db5899b7cb2d7dd8dc50d1266d02882da31e545708db0284d5e36
 
 importers:
 
@@ -211,7 +211,7 @@ importers:
         version: 1.12.0(esbuild@0.28.2)(react@19.2.8)(ws@8.21.3)
       '@earendil-works/gondolin':
         specifier: 0.14.0
-        version: 0.14.0(patch_hash=f36aabfa1b91e7ed45e55c5528aa98fda1f899804ad9ee62a84bc8c300d05385)
+        version: 0.14.0(patch_hash=a1e5b70e209db5899b7cb2d7dd8dc50d1266d02882da31e545708db0284d5e36)
       '@earendil-works/pi-ai':
         specifier: 1.12.0
         version: 1.12.0(@modelcontextprotocol/sdk@1.30.1(supports-color@7.2.0)(zod@4.5.4))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1(supports-color@7.2.0))(supports-color@7.2.0)(undici@8.12.3)(ws@8.21.3)(zod@4.5.4)
@@ -8633,7 +8633,7 @@ snapshots:
   '@earendil-works/gondolin-krun-runner-linux-x64@0.14.0':
     optional: true
 
-  '@earendil-works/gondolin@0.14.0(patch_hash=f36aabfa1b91e7ed45e55c5528aa98fda1f899804ad9ee62a84bc8c300d05385)':
+  '@earendil-works/gondolin@0.14.0(patch_hash=a1e5b70e209db5899b7cb2d7dd8dc50d1266d02882da31e545708db0284d5e36)':
     dependencies:
       cbor2: 2.4.1
       ssh2: 1.17.0
