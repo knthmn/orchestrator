@@ -653,6 +653,8 @@ export class Machine {
         aborted,
       );
       if (saved === TIMED_OUT) throw new Error("The save took too long");
+      // Logs the agent ID, the duration and the disk size, no user data.
+      // bearer:disable javascript_lang_logger_leak
       logger.info(
         {
           owner,
@@ -666,6 +668,8 @@ export class Machine {
       expired.abort();
       await this.#dispose(vm);
       if (aborted.aborted) return "discarded";
+      // Logs the agent ID and the save error, no user data.
+      // bearer:disable javascript_lang_logger_leak
       logger.error(
         { err: error, owner },
         "Could not save a machine; changes since its last save are lost",
