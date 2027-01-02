@@ -54,6 +54,6 @@ export interface Runner {
   status(owner: string): MachineStatus;
   takeNotice(owner: string): Promise<string | undefined>;
   stopAdmission(): void;
-  waitForIdle(timeoutMs: number): Promise<void>;
+  readonly stopping: boolean;
   close(): Promise<void>;
 }

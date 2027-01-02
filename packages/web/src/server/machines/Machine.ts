@@ -389,7 +389,7 @@ export class Machine {
     this.#cancelTrim();
     const graceMs = this.deps.closeTimeoutMs ?? CLOSE_TIMEOUT_MS;
     const graceEnds = Date.now() + graceMs;
-    if (!(await this.waitForIdle(graceMs))) {
+    if (!(await this.#waitForIdle(graceMs))) {
       this.deps.logger.warn(
         { owner: this.deps.owner, active: this.#active },
         "Saving a machine with calls still running",
@@ -444,7 +444,7 @@ export class Machine {
     }
   }
 
-  public async waitForIdle(timeoutMs: number): Promise<boolean> {
+  async #waitForIdle(timeoutMs: number): Promise<boolean> {
     if (this.#active === 0) return true;
     const idle = Promise.withResolvers<undefined>();
     const finish = () => {

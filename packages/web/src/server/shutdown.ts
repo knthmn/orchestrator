@@ -71,7 +71,7 @@ export async function shutDownServices(
   const sampler = cradle.metricsSampler.stop();
   const triggers = cradle.triggerScheduler.stop();
   const early = Promise.allSettled([quota, sampler, triggers]);
-  await cradle.runner.waitForIdle(RUNNING_TOOLS_MS);
+  await cradle.agentSessions.waitForTools(RUNNING_TOOLS_MS);
   const sessions = cradle.agentSessions.close();
   const machines = cradle.runner.close();
   await finishShutdown(cradle.logger, [

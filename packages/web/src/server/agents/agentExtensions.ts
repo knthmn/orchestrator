@@ -40,6 +40,7 @@ import {
   ScopeUpdateInput,
 } from "@/definitions/scope.defn";
 import { createMachineNoticesExtension } from "@/server/agents/machineNoticesExtension";
+import { createShutdownExtension } from "@/server/agents/shutdownExtension";
 import { createSubagentExtension } from "@/server/agents/subagentExtension";
 import type { Cradle } from "@/server/cradle";
 import type { ResetFailure } from "@/server/machines/Runner";
@@ -80,6 +81,7 @@ import { createTriggersExtension } from "./triggersExtension";
 export type AgentExtensions = {
   agent: Extension;
   machineNotices: Extension;
+  shutdown: Extension;
   skills: Extension;
   skillsManage: Extension;
   skillsAdminister: Extension;
@@ -1115,6 +1117,7 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
   return {
     agent: agentExtension,
     machineNotices: createMachineNoticesExtension(deps),
+    shutdown: createShutdownExtension(deps),
     ...skills,
     docs: createDocsExtension(deps),
     manageScope: manageScopeExtension,

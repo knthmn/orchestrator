@@ -81,6 +81,7 @@ export class GondolinRunner implements Runner {
   readonly #stats = new Map<string, Stats>();
   #reconciliation: Promise<void> | undefined;
   #claimed = false;
+  #stopping = false;
   #closing: Promise<void> | undefined;
   #sampler: ReturnType<typeof setInterval> | undefined;
   readonly #sampling = new Set<string>();
@@ -201,16 +202,13 @@ export class GondolinRunner implements Runner {
     return this.deps.sampleIntervalMs ?? SAMPLE_INTERVAL_MS;
   }
 
-  public stopAdmission(): void {
-    this.#capacity.close();
+  public get stopping(): boolean {
+    return this.#stopping;
   }
 
-  public async waitForIdle(timeoutMs: number): Promise<void> {
-    await Promise.all(
-      [...this.#machines.values()].map(({ machine }) =>
-        machine.waitForIdle(timeoutMs),
-      ),
-    );
+  public stopAdmission(): void {
+    this.#stopping = true;
+    this.#capacity.close();
   }
 
   public close(): Promise<void> {

@@ -39,24 +39,23 @@ describe("shutDownServices", () => {
       return Promise.resolve();
     };
     const tools = Promise.withResolvers<undefined>();
-    const waitForIdle = vi.fn(() => tools.promise);
+    const waitForTools = vi.fn(() => tools.promise);
     const done = shutDownServices({
       logger: pino({ level: "silent" }),
       attachments: { stop: vi.fn() },
       modelQuota: { stop: step("quota") },
       metricsSampler: { stop: step("sampler") },
       triggerScheduler: { stop: step("triggers") },
-      agentSessions: { close: step("sessions") },
+      agentSessions: { waitForTools, close: step("sessions") },
       metrics: { stop: step("metrics") },
       skills: { flush: step("skills") },
       runner: {
         stopAdmission: step("admission"),
-        waitForIdle,
         close: step("machines"),
       },
     } as unknown as Parameters<typeof shutDownServices>[0]);
     await vi.waitFor(() => {
-      expect(waitForIdle).toHaveBeenCalledWith(10_000);
+      expect(waitForTools).toHaveBeenCalledWith(10_000);
     });
     expect(steps[0]).toBe("admission");
     expect(steps).not.toContain("sessions");

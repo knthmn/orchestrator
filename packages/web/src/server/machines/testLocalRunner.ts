@@ -78,10 +78,10 @@ export class TestLocalRunner implements Runner {
     return Promise.resolve(notice);
   }
 
-  public stopAdmission(): void {}
+  public stopping = false;
 
-  public waitForIdle(): Promise<void> {
-    return Promise.resolve();
+  public stopAdmission(): void {
+    this.stopping = true;
   }
 
   public close(): Promise<void> {

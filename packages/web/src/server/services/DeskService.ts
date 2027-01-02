@@ -529,6 +529,7 @@ export class DeskService {
     const {
       agent: agentTools,
       machineNotices,
+      shutdown,
       skills,
       skillsManage,
       skillsAdminister,
@@ -562,6 +563,7 @@ export class DeskService {
               CodingTools,
               agentTools,
               machineNotices,
+              shutdown,
               skills,
               skillsManage,
               docs,
@@ -576,6 +578,7 @@ export class DeskService {
               CodingTools,
               agentTools,
               machineNotices,
+              shutdown,
               skills,
               docs,
               secrets,

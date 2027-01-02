@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { setTimeout } from "node:timers/promises";
 
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
@@ -21,6 +22,7 @@ import {
   ProviderDoc,
   type SettledSubmissionRecord,
   type SubmissionId,
+  ToolTask,
 } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
@@ -51,6 +53,7 @@ import { assertValidOwner } from "@/server/machines/paths";
 import { AGENT_WORK_PATH } from "@/server/machines/Runner";
 import { poolModel } from "@/server/models/pools";
 import type { DurableStorageOpenError } from "@/server/services/DurableStorageService";
+import { TIMED_OUT, within } from "@/server/within";
 
 type Deps = Pick<
   Cradle,
@@ -97,6 +100,7 @@ type OpenSession = {
 
 const context = BACKGROUND_CONTEXT;
 const RESUME_RETRY_MS = 30_000;
+const TOOL_POLL_MS = 50;
 const LIVE_DOC_KIND = "pi.live";
 const INBOX_DOC_KIND = "pi.inbox";
 
@@ -125,6 +129,7 @@ export class AgentSessionService {
     this.#registry.install(CodingTools);
     this.#registry.install(deps.agentExtensions.agent);
     this.#registry.install(deps.agentExtensions.machineNotices);
+    this.#registry.install(deps.agentExtensions.shutdown);
     this.#registry.install(deps.agentExtensions.skills);
     this.#registry.install(deps.agentExtensions.skillsManage);
     this.#registry.install(deps.agentExtensions.skillsAdminister);
@@ -609,6 +614,26 @@ export class AgentSessionService {
     }));
   }
 
+  async waitForTools(timeoutMs: number): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
+    await Promise.all(
+      [...this.#sessions.values()].map(async (session) => {
+        const opened = await within(
+          timeoutMs,
+          session.catch(() => undefined),
+        );
+        if (opened === TIMED_OUT || opened?.isOk() !== true) return;
+        const { harness } = opened.value;
+        while (
+          Date.now() < deadline &&
+          (await within(deadline - Date.now(), runsTools(harness))) === true
+        ) {
+          await setTimeout(TOOL_POLL_MS);
+        }
+      }),
+    );
+  }
+
   async close(): Promise<void> {
     this.#closed = true;
     const sessions = [...this.#sessions.values()];
@@ -745,6 +770,16 @@ export class AgentSessionService {
       machine === undefined || machine.owner === "" ? sessionId : machine.owner;
     return this.deps.runner.env(owner, target.cwd ?? AGENT_WORK_PATH);
   }
+}
+
+async function runsTools(harness: Harness): Promise<boolean> {
+  const inspection = await harness.inspect(context).catch(() => undefined);
+  return (
+    inspection?.tasks.some(
+      ({ record, state }) =>
+        record.kind === ToolTask.definition.name && state.kind === "running",
+    ) ?? false
+  );
 }
 
 function validateOptions(options: AgentSessionOptions) {
