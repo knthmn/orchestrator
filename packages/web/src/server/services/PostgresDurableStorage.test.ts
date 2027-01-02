@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
+  type ConversationId,
   type DocumentId,
   type EntryId,
   type EntryRecord,
@@ -12,12 +13,16 @@ import {
   commitWrites,
   registerStorageConformance,
 } from "@earendil-works/pi-durable/testing";
-import { DrizzleQueryError, sql } from "drizzle-orm";
+import { and, DrizzleQueryError, eq, ilike, sql } from "drizzle-orm";
 import { pino } from "pino";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { Cradle } from "@/server/cradle";
 import type { Drizzle } from "@/server/database/database";
+import {
+  durableEntryTextTable,
+  durableImageTable,
+} from "@/server/database/durable.schema";
 import {
   claimDurableSession,
   createDurableSession,
@@ -207,6 +212,176 @@ describe("PostgresDurableStorage", () => {
     expect(await second.submission(submissionId, context)).toBeUndefined();
     await first.close(context);
     await second.close(context);
+  });
+
+  it("rebuilds split entries exactly and finds their text", async () => {
+    const storage = await openStorage(randomUUID());
+    await commitRootEntry(storage, "root");
+    const image = Buffer.from([0, 1, 2, 250, 251, 252]).toString("base64");
+    const at = Date.UTC(2026, 0, 2, 3, 4, 5, 678);
+    const texts = [
+      "plain 50% of _it_",
+      "nul \0 inside",
+      "lone \ud800 half",
+      "",
+    ];
+    const entry: EntryRecord = {
+      id: await storage.mintId<EntryId>(),
+      conversationId: ROOT_CONVERSATION_ID,
+      kind: "pi.tool-result",
+      model: [
+        {
+          role: "toolResult",
+          toolCallId: "call",
+          toolName: "bash",
+          content: [
+            ...texts.map((text) => ({ type: "text" as const, text })),
+            { type: "image", data: image, mimeType: "image/png" },
+            { type: "image", data: image, mimeType: "image/png" },
+            { type: "image", data: "not base64!", mimeType: "image/png" },
+          ],
+          isError: false,
+          timestamp: at,
+        },
+        { role: "user", content: "a string", timestamp: at + 1000 },
+      ],
+      data: { diagnostics: [] },
+    };
+    await commitWrites(storage, [{ type: "entry", value: entry }], context);
+
+    const read = (await storage.entry(entry.id, context))?.entry;
+    expect(JSON.stringify(read)).toBe(JSON.stringify(entry));
+
+    const { database } = getContainer().cradle;
+    const found = await database
+      .select({
+        type: durableEntryTextTable.type,
+        tool: durableEntryTextTable.tool,
+        at: durableEntryTextTable.at,
+        text: durableEntryTextTable.text,
+      })
+      .from(durableEntryTextTable)
+      .where(
+        and(
+          eq(durableEntryTextTable.sessionKey, storage.sessionKey),
+          ilike(durableEntryTextTable.text, "%NUL  inside%"),
+        ),
+      );
+    expect(found).toEqual([
+      {
+        type: "tool_output",
+        tool: "bash",
+        at: new Date(at),
+        text: "nul  inside",
+      },
+    ]);
+    const [later] = await database
+      .select({ at: durableEntryTextTable.at })
+      .from(durableEntryTextTable)
+      .where(
+        and(
+          eq(durableEntryTextTable.sessionKey, storage.sessionKey),
+          eq(durableEntryTextTable.text, "a string"),
+        ),
+      );
+    expect(later?.at).toEqual(new Date(at + 1000));
+    const images = await database
+      .select({ hash: durableImageTable.hash })
+      .from(durableImageTable)
+      .where(eq(durableImageTable.sessionKey, storage.sessionKey));
+    expect(images).toHaveLength(1);
+    await storage.close(context);
+  });
+
+  it("rebuilds split entries through a fork's head marker and scans", async () => {
+    const sessions = [
+      await openStorage(randomUUID()),
+      await openStorage(randomUUID()),
+    ];
+    const written: {
+      storage: PostgresDurableStorage;
+      entry: EntryRecord;
+      forkId: ConversationId;
+    }[] = [];
+    for (const [index, storage] of sessions.entries()) {
+      await commitRootEntry(storage, "root");
+      const id = await storage.mintId<EntryId>();
+      const forkId = await storage.mintId<ConversationId>();
+      const data = Buffer.from(`image ${String(index)}`).toString("base64");
+      const entry: EntryRecord = {
+        id,
+        conversationId: ROOT_CONVERSATION_ID,
+        kind: "test.head",
+        model: [
+          {
+            role: "user",
+            content: [
+              { type: "text", text: `text ${String(index)}` },
+              { type: "image", data, mimeType: "image/png" },
+            ],
+            timestamp: 1,
+          },
+        ],
+        head: id,
+      };
+      await commitWrites(storage, [{ type: "entry", value: entry }], context);
+      await commitWrites(
+        storage,
+        [
+          {
+            type: "conversation",
+            value: {
+              id: forkId,
+              parent: { conversationId: ROOT_CONVERSATION_ID, at: id },
+            },
+          },
+        ],
+        context,
+      );
+      written.push({ storage, entry, forkId });
+    }
+
+    expect(written[0]?.entry.id).toBe(written[1]?.entry.id);
+    for (const { storage, entry, forkId } of written) {
+      expect(
+        await storage.findLatestHeadMarker(forkId, undefined, context),
+      ).toEqual(entry);
+      expect((await storage.entry(entry.id, context))?.entry).toEqual(entry);
+      for (const order of ["ascending", "descending"] as const) {
+        const page = await storage.scanEntries(
+          { conversationId: forkId, order },
+          10,
+          undefined,
+          context,
+        );
+        expect(page.items).toContainEqual(entry);
+      }
+      await storage.close(context);
+    }
+  });
+
+  it("stores an entry with more text blocks than one statement can hold", async () => {
+    const storage = await openStorage(randomUUID());
+    await commitRootEntry(storage, "root");
+    const entry: EntryRecord = {
+      id: await storage.mintId<EntryId>(),
+      conversationId: ROOT_CONVERSATION_ID,
+      kind: "pi.user",
+      model: [
+        {
+          role: "user",
+          content: Array.from({ length: 8000 }, (_, index) => ({
+            type: "text" as const,
+            text: String(index),
+          })),
+          timestamp: 1,
+        },
+      ],
+    };
+    await commitWrites(storage, [{ type: "entry", value: entry }], context);
+
+    expect((await storage.entry(entry.id, context))?.entry).toEqual(entry);
+    await storage.close(context);
   });
 
   it("reports the first failure and refuses later calls", async () => {

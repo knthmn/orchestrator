@@ -63,14 +63,20 @@ import {
   durableConversationTable,
   durableDocumentRevisionTable,
   durableDocumentTable,
+  durableEntryImageTable,
   durableEntryTable,
+  durableEntryTextTable,
+  durableImageTable,
   durableRecordIdTable,
   durableSessionTable,
   durableSubmissionTable,
   durableTaskTable,
 } from "@/server/database/durable.schema";
+import { joinEntry, splitEntry } from "@/server/services/splitEntry";
 
 type Deps = Pick<Cradle, "database" | "logger">;
+
+const INSERT_ROWS = 1000;
 
 export type RetryPolicy = {
   readonly attempts: number;
@@ -672,7 +678,8 @@ export class PostgresDurableStorage implements Storage {
       .from(table)
       .where(and(this.inSession(table), eq(table.id, id)));
     if (row === undefined) return undefined;
-    const entry = parseJson(row.record) as EntryRecord;
+    const [entry] = await this.joinEntries([row.record]);
+    if (entry === undefined) return undefined;
     if (conversation !== undefined) {
       let upperEntryId = Number.POSITIVE_INFINITY;
       while (conversation.id !== entry.conversationId) {
@@ -707,9 +714,8 @@ export class PostgresDurableStorage implements Storage {
         .orderBy(desc(table.id))
         .limit(1);
       if (row !== undefined) {
-        return parseJson(row.record) as EntryRecord & {
-          readonly head: EntryId;
-        };
+        const [entry] = await this.joinEntries([row.record]);
+        return entry as EntryRecord & { readonly head: EntryId };
       }
       if (conversation.parent === undefined) return undefined;
       upper = Math.min(
@@ -814,7 +820,104 @@ export class PostgresDurableStorage implements Storage {
       )
       .orderBy(idOrder(table.id, order))
       .limit(limit);
-    return rows.map((row) => parseJson(row.record) as EntryRecord);
+    return this.joinEntries(rows.map((row) => row.record));
+  }
+
+  private async joinEntries(
+    records: readonly string[],
+  ): Promise<EntryRecord[]> {
+    const entries = records.map((record) => parseJson(record) as EntryRecord);
+    const conversationId = entries[0]?.conversationId;
+    if (conversationId === undefined) return [];
+    const ids = entries.map((entry) => entry.id);
+    const texts = durableEntryTextTable;
+    const places = durableEntryImageTable;
+    const images = durableImageTable;
+    const [textRows, imageRows] = await Promise.all([
+      this.deps.database
+        .select({ entryId: texts.entryId, path: texts.path, text: texts.text })
+        .from(texts)
+        .where(
+          and(
+            this.inSession(texts),
+            eq(texts.conversationId, conversationId),
+            sql`${texts.entryId} = ANY(${sql.param(ids)}::bigint[])`,
+            isNotNull(texts.path),
+          ),
+        ),
+      this.deps.database
+        .select({
+          entryId: places.entryId,
+          path: places.path,
+          bytes: images.bytes,
+        })
+        .from(places)
+        .innerJoin(
+          images,
+          and(
+            eq(images.sessionKey, places.sessionKey),
+            eq(images.hash, places.hash),
+          ),
+        )
+        .where(
+          and(
+            this.inSession(places),
+            sql`${places.entryId} = ANY(${sql.param(ids)}::bigint[])`,
+          ),
+        ),
+    ]);
+    const textsOf = Map.groupBy(textRows, (row) => row.entryId);
+    const imagesOf = Map.groupBy(imageRows, (row) => row.entryId);
+    return entries.map((entry) =>
+      joinEntry(
+        entry,
+        textsOf.get(entry.id) ?? [],
+        imagesOf.get(entry.id) ?? [],
+      ),
+    );
+  }
+
+  private async insertEntry(
+    tx: Transaction,
+    entry: EntryRecord,
+    seq: Seq,
+  ): Promise<void> {
+    const sessionKey = this.sessionKey;
+    const { kind, at, record, texts, images } = splitEntry(entry);
+    await tx.insert(durableEntryTable).values({
+      sessionKey,
+      id: entry.id,
+      conversationId: entry.conversationId,
+      head: entry.head ?? null,
+      commitSeq: seq,
+      kind,
+      at,
+      record: encodeJson(record),
+    });
+    for (const rows of chunks(texts)) {
+      await tx.insert(durableEntryTextTable).values(
+        rows.map((text) => ({
+          ...text,
+          sessionKey,
+          conversationId: entry.conversationId,
+          entryId: entry.id,
+        })),
+      );
+    }
+    for (const rows of chunks(images)) {
+      await tx
+        .insert(durableImageTable)
+        .values(rows.map(({ hash, bytes }) => ({ sessionKey, hash, bytes })))
+        .onConflictDoNothing();
+      await tx.insert(durableEntryImageTable).values(
+        rows.map(({ path, hash }) => ({
+          sessionKey,
+          entryId: entry.id,
+          path,
+          hash,
+        })),
+      );
+    }
   }
 
   private async materializeDocument(
@@ -1053,14 +1156,7 @@ export class PostgresDurableStorage implements Storage {
       }
       case "entry": {
         await this.claimId(tx, write.value.id, "entry");
-        await tx.insert(durableEntryTable).values({
-          sessionKey,
-          id: write.value.id,
-          conversationId: write.value.conversationId,
-          head: write.value.head ?? null,
-          commitSeq: seq,
-          record: encodeJson(write.value),
-        });
+        await this.insertEntry(tx, write.value, seq);
         await this.onEntryAppended?.(tx, {
           sessionKey,
           sessionId: this.sessionId,
@@ -1550,4 +1646,10 @@ function prepareDocumentActions(
     }
   }
   return actions;
+}
+
+function* chunks<T>(rows: readonly T[]): Generator<readonly T[]> {
+  for (let start = 0; start < rows.length; start += INSERT_ROWS) {
+    yield rows.slice(start, start + INSERT_ROWS);
+  }
 }

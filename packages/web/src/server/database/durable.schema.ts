@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import {
   bigint,
   boolean,
+  bytea,
   index,
   integer,
   primaryKey,
@@ -10,6 +11,8 @@ import {
   timestamp,
   uuid,
 } from "drizzle-orm/pg-core";
+
+export type EntryTextType = "user" | "assistant" | "tool_call" | "tool_output";
 
 const recordId = () => bigint({ mode: "number" });
 const seq = () => bigint({ mode: "number" });
@@ -63,6 +66,8 @@ export const durableEntryTable = snakeCase.table(
     conversationId: recordId().notNull(),
     head: recordId(),
     commitSeq: seq().notNull(),
+    kind: text().notNull(),
+    at: timestamp({ withTimezone: true }),
     record: text().notNull(),
   },
   (table) => [
@@ -76,6 +81,54 @@ export const durableEntryTable = snakeCase.table(
     index("durable_entry_head_index")
       .on(table.sessionKey, table.conversationId, table.id.desc())
       .where(sql`${table.head} IS NOT NULL`),
+  ],
+);
+
+export const durableEntryTextTable = snakeCase.table(
+  "durable_entry_text",
+  {
+    sessionKey: sessionKey(),
+    conversationId: recordId().notNull(),
+    entryId: recordId().notNull(),
+    position: integer().notNull(),
+    type: text().$type<EntryTextType>().notNull(),
+    tool: text(),
+    path: text(),
+    at: timestamp({ withTimezone: true }),
+    text: text().notNull(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [
+        table.sessionKey,
+        table.conversationId,
+        table.entryId,
+        table.position,
+      ],
+    }),
+  ],
+);
+
+export const durableImageTable = snakeCase.table(
+  "durable_image",
+  {
+    sessionKey: sessionKey(),
+    hash: bytea().notNull(),
+    bytes: bytea().notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.sessionKey, table.hash] })],
+);
+
+export const durableEntryImageTable = snakeCase.table(
+  "durable_entry_image",
+  {
+    sessionKey: sessionKey(),
+    entryId: recordId().notNull(),
+    path: text().notNull(),
+    hash: bytea().notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.sessionKey, table.entryId, table.path] }),
   ],
 );
 
