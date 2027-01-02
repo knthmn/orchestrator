@@ -102,26 +102,22 @@ export class AttentionService {
       JOIN durable_session s ON s.id = agent.desk_session_id
       JOIN LATERAL (
         SELECT content.text,
-          to_char(to_timestamp((r->'model'->0->>'timestamp')::double precision / 1000)
-            AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS at
+          to_char(e.at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS at
         FROM durable_entry e
         CROSS JOIN LATERAL (
-          SELECT regexp_replace(e.record, ${NUL_ESCAPE}, '\\1', 'g')::jsonb AS r
-        ) parsed
-        CROSS JOIN LATERAL (
-          SELECT string_agg(block->>'text', E'\n' ORDER BY ordinal) AS text
-          FROM jsonb_array_elements(
-            CASE WHEN jsonb_typeof(r->'model'->0->'content') = 'array'
-              THEN r->'model'->0->'content' ELSE '[]'::jsonb END
-          ) WITH ORDINALITY AS blocks(block, ordinal)
-          WHERE block->>'type' = 'text'
-            AND block->>'text' ~ '[[:graph:]]'
-            AND regexp_replace(block->>'text', '^[[:space:]]+|[[:space:]]+$', '', 'g') <> ${EMPTY_ANSWER_PLACEHOLDER}
+          SELECT string_agg(t.text, E'\n' ORDER BY t.position) AS text
+          FROM durable_entry_text t
+          WHERE t.session_key = e.session_key
+            AND t.conversation_id = e.conversation_id
+            AND t.entry_id = e.id
+            AND t.type = 'assistant'
+            AND t.text ~ '[[:graph:]]'
+            AND regexp_replace(t.text, '^[[:space:]]+|[[:space:]]+$', '', 'g') <> ${EMPTY_ANSWER_PLACEHOLDER}
         ) content
         WHERE e.session_key = s.key
           AND e.conversation_id = ${ROOT_CONVERSATION_ID as number}
-          AND r->>'kind' = 'pi.assistant'
-          AND r->'model'->0->>'stopReason' = 'stop'
+          AND e.kind = 'pi.assistant'
+          AND regexp_replace(e.record, ${NUL_ESCAPE}, '\\1', 'g')::jsonb->'model'->0->>'stopReason' = 'stop'
           AND content.text IS NOT NULL
         ORDER BY e.id DESC
         LIMIT 1

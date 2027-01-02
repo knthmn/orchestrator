@@ -99,6 +99,7 @@ describe("secrets extension", () => {
   async function storedText(cradle: Cradle): Promise<string> {
     const tables = [
       "durable_entry",
+      "durable_entry_text",
       "durable_task",
       "durable_document",
       "durable_document_revision",
